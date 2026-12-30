@@ -17,50 +17,85 @@
   <form id="setup">
     <section id="source">
       <h2>你的代码放在哪里？</h2>
-      <p>直接打开文件夹选择项目目录（可多选），自动查找下方四层内的 Git 仓库，跳过隐藏文件夹和 node_modules。</p>
-      <div class="field-head">
-        <span class="field-title">代码目录</span>
-        <button type="button" id="pickFolder" class="btn-pick">📁 打开文件夹选择</button>
-      </div>
-      <div id="rootList" class="root-list"></div>
-      <details id="manualBox" class="manual-box">
-        <summary>或手动输入 / 粘贴路径</summary>
-        <div class="manual-row">
-          <input id="manualInput" type="text" placeholder="如 ~/projects 或 /path/to/repo，回车添加" spellcheck="false">
-          <button type="button" id="addManual">添加</button>
+      <p class="lead">直接打开文件夹选择项目目录（可多选），自动查找下方四层内的 Git 仓库，跳过隐藏文件夹和 node_modules。</p>
+
+      <div class="field">
+        <div class="field-head">
+          <span class="field-title">代码目录</span>
+          <button type="button" id="pickFolder" class="btn-pick">📁 打开文件夹选择</button>
         </div>
-      </details>
-      <div id="suggestions" class="chips" hidden></div>
-      <label class="check"><input type="checkbox" id="linked">包含仓库登记在所选目录以外的 Worktree</label>
-      <div class="info">Git 全局身份<b id="identity">正在读取…</b></div>
-      <label>指定提交邮箱 <em>可选</em><input id="emails" type="text" placeholder="留空使用各仓库的 Git 邮箱，多个邮箱用逗号分隔"></label>
+        <div id="rootList" class="root-list"></div>
+        <details id="manualBox" class="manual-box">
+          <summary>或手动输入 / 粘贴路径</summary>
+          <div class="manual-row">
+            <input id="manualInput" type="text" placeholder="如 ~/projects 或 /path/to/repo，回车添加" spellcheck="false">
+            <button type="button" id="addManual" class="btn-secondary">添加</button>
+          </div>
+        </details>
+        <div id="suggestions" class="chips" hidden></div>
+      </div>
+
+      <label class="check"><input type="checkbox" id="linked"><span>包含仓库登记在所选目录以外的 Worktree</span></label>
+
+      <div class="info"><span class="info-label">Git 全局身份</span><b id="identity">正在读取…</b></div>
+
+      <label class="field">
+        <span class="label-row">指定提交邮箱 <span class="badge-opt">可选</span></span>
+        <input id="emails" type="text" placeholder="留空使用各仓库的 Git 邮箱，多个邮箱用逗号分隔">
+      </label>
     </section>
+
     <section id="rules" hidden>
       <h2>确认扫描规则</h2>
       <div class="info" role="status"><b id="summary"></b><span id="detected"></span></div>
+
       <div class="grid">
-        <label>主干<input id="main" placeholder="自动识别"></label>
-        <label>测试分支<input id="test" required></label>
-        <label>发布分支<input id="release" required></label>
+        <label class="field"><span>主干</span><input id="main" placeholder="自动识别"></label>
+        <label class="field"><span>测试分支</span><input id="test" required></label>
+        <label class="field"><span>发布分支</span><input id="release" required></label>
       </div>
-      <label>忽略的个人分支前缀 <em>可选</em><input id="prefix" placeholder="如 alex_，从 feature/alex_search 提取 search"></label>
-      <label>合并请求链接<select id="platform"><option value="auto">自动识别 GitHub / GitLab</option><option value="github">GitHub 兼容</option><option value="gitlab">GitLab / Coding / 自建 GitLab 兼容</option></select></label>
-      <label class="check"><input type="checkbox" id="ai">启用 AI 总结 <em>可选</em></label>
-      <div id="agentBox" class="agent-box" hidden>
-        <label>选择 AI Agent
-          <select id="aiAgent">
-            <option value="joycode">JoyCode（默认）</option>
-            <option value="codex">Codex</option>
-            <option value="claude">Claude Code</option>
-            <option value="cursor">Cursor Agent</option>
-          </select>
+
+      <label class="field">
+        <span class="label-row">忽略的个人分支前缀 <span class="badge-opt">可选</span></span>
+        <input id="prefix" placeholder="如 alex_，从 feature/alex_search 提取 search">
+      </label>
+
+      <label class="field">
+        <span>合并请求链接</span>
+        <select id="platform">
+          <option value="auto">自动识别 GitHub / GitLab</option>
+          <option value="github">GitHub 兼容</option>
+          <option value="gitlab">GitLab / Coding / 自建 GitLab 兼容</option>
+        </select>
+      </label>
+
+      <div class="ai-card">
+        <label class="check ai-toggle">
+          <input type="checkbox" id="ai">
+          <span class="label-row">启用 AI 总结 <span class="badge-opt">可选</span></span>
         </label>
-        <p id="agentHint"></p>
+        <p id="aiDesc" class="ai-desc">关闭后仍可使用全部本地看板与日报、周报、月报。开启后仅发送脱敏后的任务标题、提交摘要、手记和待办。</p>
+        <div id="agentBox" class="agent-box" hidden>
+          <label class="field">
+            <span>选择 AI Agent</span>
+            <select id="aiAgent">
+              <option value="joycode">JoyCode（默认）</option>
+              <option value="codex">Codex</option>
+              <option value="claude">Claude Code</option>
+              <option value="cursor">Cursor Agent</option>
+            </select>
+          </label>
+          <p id="agentHint" class="agent-hint"></p>
+        </div>
       </div>
-      <p id="aiDesc">关闭后仍可使用全部本地看板与日报、周报、月报。开启并在报表点击 AI 总结时，仅发送脱敏后的任务标题、提交摘要、手记和待办。</p>
     </section>
+
     <div id="message" role="alert"></div>
-    <footer><a href="/" id="cancel" hidden>返回看板</a><button type="button" id="back" hidden>上一步</button><button id="next" disabled>识别仓库 →</button></footer>
+    <footer>
+      <a href="/" id="cancel" class="btn-link" hidden>返回看板</a>
+      <button type="button" id="back" class="btn-secondary" hidden>上一步</button>
+      <button id="next" disabled>识别仓库 →</button>
+    </footer>
   </form>
 </main>
 <script type="module" src="/setup.js"></script>
