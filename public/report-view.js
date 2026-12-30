@@ -95,10 +95,12 @@ export function initReports({ $, api, esc, toast, renderAll }) {
     $('generateAI').classList.toggle('loading',busy === 'generate');
     $('generateLabel').textContent = busy === 'generate' ? '归纳中…' : ai ? '重新生成' : 'AI 总结';
     $('reportStatus').classList.toggle('report-error',!!error);
-    $('reportStatus').textContent = error || (!current.enabled ? '本地整理 · 可在工作区设置中开启 AI 总结' : busy === 'generate' ? '正在按需求整理进展，可以先查看其他日期。' :
+    const agentNames = { joycode: 'JoyCode', codex: 'Codex', claude: 'Claude Code', cursor: 'Cursor Agent' };
+    const agentName = ai?.agentLabel || agentNames[current.agent] || 'JoyCode';
+    $('reportStatus').textContent = error || (!current.enabled ? '本地整理 · 可在工作区设置中开启 AI 总结' : busy === 'generate' ? `正在通过 ${agentName} 按需求整理进展，可以先查看其他日期。` :
       busy === 'lookup' ? '正在读取本机报告…' :
-      ai ? 'Codex 已生成 · '+new Date(ai.generatedAt).toLocaleString('zh-CN',{hour12:false}) :
-      report.groups.length ? '当前为本地整理。点击 AI 总结，将通过 Codex 在线归纳所选需求的进展、手记和待办。' : '');
+      ai ? `${agentName} 已生成 · ` + new Date(ai.generatedAt).toLocaleString('zh-CN', { hour12: false }) :
+      report.groups.length ? `当前为本地整理。点击 AI 总结，将通过 ${agentName} 在线归纳所选需求的进展、手记和待办。` : '');
   }
 
   async function requestSummary(current, mode) {
@@ -142,7 +144,7 @@ export function initReports({ $, api, esc, toast, renderAll }) {
     const query = {unit,anchor,taskIds:tasks.filter(t=>t.status!=='deleted').map(t=>t.id)};
     // Never replace another date's report with a slow response from the prior view.
     const key = reportInput(report);
-    view = {report,query,key,enabled:board.config.ai};
+    view = {report,query,key,enabled:board.config.ai,agent:board.config.aiAgent || 'joycode'};
     $('periodDate').value = anchor;
     $('periodDate').min = '0001-01-01';
     $('periodPrev').disabled = report.start <= '0001-01-01';

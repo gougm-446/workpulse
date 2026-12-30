@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
-import { normalize, globalIdentity, suggestRoots } from './config.mjs';
+import { normalize, globalIdentity, suggestRoots, detectAvailableAgents } from './config.mjs';
 import { discover, scanWorkspace, fetchActiveRepos } from './scanner.mjs';
 import {
   loadState,
@@ -20,10 +20,59 @@ const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 const HOST = '127.0.0.1';
 
 function openLocal(target) {
-  const program = process.platform==='darwin' ? 'open' : process.platform==='win32' ? 'explorer.exe' : 'xdg-open';
-  execFile(program,[target],err=>{
+  const program = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer.exe' : 'xdg-open';
+  execFile(program, [target], err => {
     if (err) console.warn('自动打开失败，请手动打开本地地址或目录。');
   });
+}
+
+function runPicker(program, args) {
+  return new Promise((resolve, reject) => {
+    execFile(program, args, { encoding: 'utf8', timeout: 120000 }, (err, stdout, stderr) => {
+      if (!err) return resolve({ cancelled: false, stdout: stdout.trim() });
+      if (err.code === 'ENOENT') return reject(Object.assign(Error('当前环境不支持系统目录选择框，请手动输入路径'), { code: 'ENOENT' }));
+      if (/User canceled|-128/i.test(stderr) || err.code === 1) return resolve({ cancelled: true, stdout: '' });
+      reject(Error('无法打开文件夹选择框，请手动输入路径'));
+    });
+  });
+}
+
+async function pickFolders() {
+  if (process.platform === 'darwin') {
+    const script = [
+      'set picked to choose folder with prompt "选择代码目录（按住 ⌘ 可多选）" with multiple selections allowed',
+      'set out to ""',
+      'repeat with f in picked',
+      '  set out to out & POSIX path of f & linefeed',
+      'end repeat',
+      'return out',
+    ].join('\n');
+    const res = await runPicker('osascript', ['-e', script]);
+    if (res.cancelled) return { cancelled: true, paths: [] };
+    const paths = res.stdout.split(/\r?\n/).map(s => s.trim().replace(/\/+$/, '') || '/').filter(Boolean);
+    return { cancelled: false, paths: [...new Set(paths)] };
+  }
+  if (process.platform === 'win32') {
+    const ps = [
+      'Add-Type -AssemblyName System.Windows.Forms',
+      '$d = New-Object System.Windows.Forms.FolderBrowserDialog',
+      '$d.Description = "选择代码目录"',
+      'if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.SelectedPath }',
+    ].join('; ');
+    const res = await runPicker('powershell.exe', ['-NoProfile', '-STA', '-Command', ps]);
+    if (res.cancelled || !res.stdout) return { cancelled: true, paths: [] };
+    return { cancelled: false, paths: [res.stdout] };
+  }
+  try {
+    const res = await runPicker('zenity', ['--file-selection', '--directory', '--multiple', '--separator=\n', '--title=选择代码目录']);
+    if (res.cancelled) return { cancelled: true, paths: [] };
+    return { cancelled: false, paths: [...new Set(res.stdout.split(/\r?\n/).map(s => s.trim()).filter(Boolean))] };
+  } catch (err) {
+    if (err.code !== 'ENOENT') throw err;
+    const res = await runPicker('kdialog', ['--getexistingdirectory', process.cwd()]);
+    if (res.cancelled || !res.stdout) return { cancelled: true, paths: [] };
+    return { cancelled: false, paths: [res.stdout] };
+  }
 }
 
 let cachedScan = null;
@@ -114,7 +163,19 @@ const server = http.createServer(async (req, res) => {
     const pathname = url.pathname;
 
     if (pathname === '/api/config' && req.method === 'GET') {
-      return sendJson(res, 200, { config: loadState().config, identity: globalIdentity(), suggestions: suggestRoots() });
+      return sendJson(res, 200, {
+        config: loadState().config,
+        identity: globalIdentity(),
+        suggestions: suggestRoots(),
+        agents: detectAvailableAgents(),
+      });
+    }
+    if (pathname === '/api/pick-folder' && req.method === 'POST') {
+      try {
+        return sendJson(res, 200, await pickFolders());
+      } catch (e) {
+        return sendJson(res, 400, { error: e.message });
+      }
     }
     if ((pathname === '/api/preview' && req.method === 'POST') ||
         (pathname === '/api/config' && req.method === 'PATCH')) {

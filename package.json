@@ -1,6 +1,6 @@
 {
   "name": "workpulse",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "WorkPulse 本地多仓库任务看板与开发进展工作台",
   "private": true,
   "type": "module",

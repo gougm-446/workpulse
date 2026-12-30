@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { normalize } from '../src/config.mjs';
+import { extractJson } from '../src/report-ai.mjs';
 import { discover, scanWorkspace } from '../src/scanner.mjs';
 import { setDataDir, getDataDir } from '../src/store.mjs';
 import { start } from '../src/server.mjs';
@@ -43,6 +44,17 @@ test('配置校验拒绝根目录与主目录，校验分支名与邮箱格式',
     assert.equal(ok.platform, 'gitlab');
     assert.equal(ok.linked, true);
     assert.equal(ok.ai, false);
+    assert.equal(ok.aiAgent, 'joycode');
+
+    const withCodex = normalize({ roots: [tmp], ai: true, aiAgent: 'codex' });
+    assert.equal(withCodex.ai, true);
+    assert.equal(withCodex.aiAgent, 'codex');
+
+    const fallbackAgent = normalize({ roots: [tmp], ai: true, aiAgent: 'unknown-agent' });
+    assert.equal(fallbackAgent.aiAgent, 'joycode');
+
+    assert.deepEqual(extractJson('```json\n{"overview":"ok","items":[]}\n```'), { overview: 'ok', items: [] });
+    assert.deepEqual(extractJson('结果如下：{"overview":"ok","items":[]}'), { overview: 'ok', items: [] });
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -137,9 +149,20 @@ test('首次启动强制引导配置、同源校验兼容 localhost 与 127.0.0.
     const boardBefore = await fetch(`${base127}/api/board`);
     assert.equal(boardBefore.status, 409);
 
-    // localhost Host 同样允许读取配置
+    // localhost Host 同样允许读取配置，并返回可用 Agent 列表与默认 joycode
     const cfgLocal = await fetch(`${baseLocal}/api/config`);
     assert.equal(cfgLocal.status, 200);
+    const cfgData = await cfgLocal.json();
+    assert.equal(cfgData.config.aiAgent, 'joycode');
+    assert.ok(Array.isArray(cfgData.agents) && cfgData.agents[0]?.id === 'joycode');
+
+    // 跨站 Origin 调用目录选择框和修改配置均被 403 拒绝
+    const evilPick = await fetch(`${base127}/api/pick-folder`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: 'http://evil.example' },
+      body: '{}',
+    });
+    assert.equal(evilPick.status, 403);
 
     // 跨站 Origin 的写操作被 403 拒绝
     const evilPatch = await fetch(`${base127}/api/config`, {

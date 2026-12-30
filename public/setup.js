@@ -1,43 +1,59 @@
-const $ = id=>document.getElementById(id);
+const $ = id => document.getElementById(id);
 const form = $('setup');
 let second = false;
 let busy = false;
-const fields = ['main','test','release','prefix','platform'];
+let selectedRoots = [];
+let detectedAgents = [];
+const fields = ['main', 'test', 'release', 'prefix', 'platform', 'aiAgent'];
 
-async function request(url,method='GET',body) {
-  const init = {method};
+async function request(url, method = 'GET', body) {
+  const init = { method };
   if (body !== undefined) {
-    init.headers = {'Content-Type':'application/json'};
+    init.headers = { 'Content-Type': 'application/json' };
     init.body = JSON.stringify(body);
   }
-  const response = await fetch(url,init);
+  const response = await fetch(url, init);
   const data = await response.json();
   if (!response.ok) throw Error(data.error || '无法读取配置');
   return data;
 }
 
-function showStep(rules) {
-  second = rules;
-  $('source').hidden = rules;
-  $('rules').hidden = $('back').hidden = !rules;
-  for (const section of form.querySelectorAll('section')) {
-    for (const input of section.querySelectorAll('input,textarea,select')) input.disabled = section.hidden;
+function addRoots(paths) {
+  for (const raw of paths) {
+    const dir = String(raw || '').trim();
+    if (dir && !selectedRoots.includes(dir)) selectedRoots.push(dir);
   }
-  document.querySelectorAll('li').forEach((item,i)=>{
-    if (i===Number(rules)) item.setAttribute('aria-current','step');
-    else item.removeAttribute('aria-current');
-  });
-  $('message').textContent = '';
-  $('next').textContent = rules ? '保存并进入看板 →' : '识别仓库 →';
+  renderRoots();
 }
 
-function values() {
-  return {
-    roots:$('roots').value.split('\n').map(s=>s.trim()).filter(Boolean),
-    emails:$('emails').value.split(/[,，\s]+/).filter(Boolean),
-    linked:$('linked').checked, ai:$('ai').checked,
-    ...Object.fromEntries(fields.map(key=>[key,$(key).value]))
-  };
+function renderRoots() {
+  const list = $('rootList');
+  list.innerHTML = '';
+  if (!selectedRoots.length) {
+    const empty = document.createElement('div');
+    empty.className = 'root-empty';
+    empty.textContent = '尚未选择代码目录，点击上方「打开文件夹选择」添加';
+    list.appendChild(empty);
+    return;
+  }
+  for (const dir of selectedRoots) {
+    const row = document.createElement('div');
+    row.className = 'root-item';
+    const span = document.createElement('span');
+    span.className = 'root-path';
+    span.textContent = dir;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'root-remove';
+    btn.title = '移除目录';
+    btn.textContent = '×';
+    btn.onclick = () => {
+      selectedRoots = selectedRoots.filter(item => item !== dir);
+      renderRoots();
+    };
+    row.append(span, btn);
+    list.appendChild(row);
+  }
 }
 
 function renderSuggestions(list = []) {
@@ -52,38 +68,139 @@ function renderSuggestions(list = []) {
     btn.type = 'button';
     btn.className = 'chip';
     btn.textContent = '+ ' + dir;
-    btn.onclick = () => {
-      const current = $('roots').value.split('\n').map(s=>s.trim()).filter(Boolean);
-      if (!current.includes(dir)) {
-        $('roots').value = [...current, dir].join('\n');
-      }
-      $('roots').focus();
-    };
+    btn.onclick = () => addRoots([dir]);
     box.appendChild(btn);
   }
   box.hidden = false;
 }
 
-$('back').onclick = ()=>showStep(false);
-form.onsubmit = async event=>{
+function renderAgents(agents = []) {
+  detectedAgents = agents;
+  const select = $('aiAgent');
+  const current = select.value || 'joycode';
+  if (agents.length) {
+    select.innerHTML = '';
+    for (const a of agents) {
+      const opt = document.createElement('option');
+      opt.value = a.id;
+      const tags = [];
+      if (a.id === 'joycode') tags.push('默认');
+      tags.push(a.available ? '已检测到' : '未检测到 CLI');
+      opt.textContent = `${a.label}（${tags.join(' · ')}）`;
+      select.appendChild(opt);
+    }
+    select.value = agents.some(a => a.id === current) ? current : 'joycode';
+  }
+  updateAgentHint();
+}
+
+function updateAgentHint() {
+  const enabled = $('ai').checked;
+  $('agentBox').hidden = !enabled;
+  if (!enabled) return;
+  const selected = $('aiAgent').value || 'joycode';
+  const info = detectedAgents.find(a => a.id === selected);
+  if (!info) {
+    $('agentHint').textContent = '将使用本机已登录的 CLI Agent 生成 AI 总结。';
+    return;
+  }
+  $('agentHint').textContent = info.available
+    ? `本机已检测到 ${info.label} CLI，可直接用于生成日/周/月报 AI 总结。`
+    : `暂未在 PATH 中检测到 ${info.label} CLI，你可以先保存配置，安装并登录 ${info.label} 后使用，或切换其他已检测到的 Agent。`;
+}
+
+function showStep(rules) {
+  second = rules;
+  $('source').hidden = rules;
+  $('rules').hidden = $('back').hidden = !rules;
+  for (const section of form.querySelectorAll('section')) {
+    for (const input of section.querySelectorAll('input,textarea,select')) input.disabled = section.hidden;
+  }
+  document.querySelectorAll('li').forEach((item, i) => {
+    if (i === Number(rules)) item.setAttribute('aria-current', 'step');
+    else item.removeAttribute('aria-current');
+  });
+  $('message').textContent = '';
+  $('next').textContent = rules ? '保存并进入看板 →' : '识别仓库 →';
+  updateAgentHint();
+}
+
+function values() {
+  const pendingManual = $('manualInput').value.trim();
+  if (pendingManual) {
+    addRoots(pendingManual.split('\n'));
+    $('manualInput').value = '';
+  }
+  return {
+    roots: [...selectedRoots],
+    emails: $('emails').value.split(/[,，\s]+/).filter(Boolean),
+    linked: $('linked').checked,
+    ai: $('ai').checked,
+    ...Object.fromEntries(fields.map(key => [key, $(key).value]))
+  };
+}
+
+$('pickFolder').onclick = async () => {
+  if (busy) return;
+  const btn = $('pickFolder');
+  const prevText = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '正在打开目录选择…';
+  $('message').textContent = '';
+  try {
+    const res = await request('/api/pick-folder', 'POST', {});
+    if (res.paths?.length) addRoots(res.paths);
+  } catch (e) {
+    $('message').textContent = e.message;
+    $('manualBox').open = true;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = prevText;
+  }
+};
+
+$('addManual').onclick = () => {
+  const val = $('manualInput').value.trim();
+  if (!val) return;
+  addRoots(val.split('\n'));
+  $('manualInput').value = '';
+  $('message').textContent = '';
+};
+
+$('manualInput').onkeydown = (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    $('addManual').click();
+  }
+};
+
+$('ai').onchange = updateAgentHint;
+$('aiAgent').onchange = updateAgentHint;
+$('back').onclick = () => showStep(false);
+
+form.onsubmit = async event => {
   event.preventDefault();
   if (busy) return;
   const data = values();
+  if (!data.roots.length) {
+    $('message').textContent = '请先点击「打开文件夹选择」添加至少一个代码目录';
+    return;
+  }
   busy = $('back').disabled = $('next').disabled = true;
   $('message').textContent = '';
   $('next').textContent = second ? '正在扫描…' : '正在识别…';
   try {
     if (second) {
-      await request('/api/config','PATCH',data);
+      await request('/api/config', 'PATCH', data);
       location.replace('/');
       return;
     }
-    const {roots,emails,linked} = data;
-    const result = await request('/api/preview','POST',{roots,emails,linked});
-    $('summary').textContent = result.repoCount ? '已发现 '+result.repoCount+' 个仓库 · '+result.worktrees+' 个关联 Worktree' :
+    const { roots, emails, linked } = data;
+    const result = await request('/api/preview', 'POST', { roots, emails, linked });
+    $('summary').textContent = result.repoCount ? '已发现 ' + result.repoCount + ' 个仓库 · ' + result.worktrees + ' 个关联 Worktree' :
       '未发现 Git 仓库，可返回检查路径或继续手动管理任务';
-    $('detected').textContent = emails.length ? '指定邮箱 · '+emails.join('、') :
-      result.identities.length ? '按仓库识别 · '+result.identities.join('、') : '未识别邮箱，仅使用本地分支操作记录';
+    $('detected').textContent = emails.length ? '指定邮箱 · ' + emails.join('、') :
+      result.identities.length ? '按仓库识别 · ' + result.identities.join('、') : '未识别邮箱，仅使用本地分支操作记录';
     showStep(true);
   } catch (e) {
     showStep(second);
@@ -94,17 +211,19 @@ form.onsubmit = async event=>{
 };
 
 try {
-  const {config,identity,suggestions} = await request('/api/config');
+  const { config, identity, suggestions, agents } = await request('/api/config');
   $('identity').textContent = identity || '未设置，可使用仓库身份或填写邮箱';
   if (config.roots.length) {
     $('title').textContent = '工作区设置';
     $('cancel').hidden = false;
   }
-  $('roots').value = config.roots.join('\n');
+  selectedRoots = [...config.roots];
+  renderRoots();
   $('emails').value = config.emails.join(', ');
-  for (const key of fields) $(key).value = config[key];
-  for (const key of ['linked','ai']) $(key).checked = config[key];
+  for (const key of fields) $(key).value = config[key] || (key === 'aiAgent' ? 'joycode' : '');
+  for (const key of ['linked', 'ai']) $(key).checked = config[key];
   renderSuggestions(suggestions);
+  renderAgents(agents);
   showStep(false);
   $('next').disabled = false;
 } catch (e) {

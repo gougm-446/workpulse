@@ -20,9 +20,27 @@ textarea { resize:vertical }
 input[type=checkbox] { accent-color:#097463; width:16px; height:16px; margin:0 }
 .check,footer { display:flex; align-items:center; gap:9px }
 .check { font-weight:400; font-size:13px }
-.chips { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:8px; font-size:12px; color:#5a7278 }
+.field-head { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:16px }
+.field-title { font-weight:600 }
+.btn-pick { background:#edf8f4; border:1px solid #9dd9ca; color:#0b6859; font-weight:600; padding:7px 14px; font-size:13px }
+.btn-pick:hover { background:#def2eb }
+.root-list { margin-top:8px; border:1px solid #d4e0de; border-radius:11px; padding:8px; min-height:54px; display:flex; flex-direction:column; gap:6px; background:#fbfdfc }
+.root-empty { color:#7a8e94; font-size:13px; padding:6px 4px }
+.root-item { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:7px 10px; border-radius:8px; background:white; border:1px solid #dce8e6; font-size:13px }
+.root-path { overflow-wrap:anywhere; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12.5px; color:#183a3f }
+.root-remove { padding:2px 8px; border:0; background:transparent; color:#7a8e94; font-size:15px; line-height:1; flex-shrink:0 }
+.root-remove:hover { color:#af402e; background:#fdf0ee }
+.manual-box { margin-top:8px; font-size:12.5px; color:#5a7278 }
+.manual-box summary { cursor:pointer; user-select:none }
+.manual-row { display:flex; gap:8px; margin-top:6px }
+.manual-row input { margin-top:0; flex:1 }
+.manual-row button { flex-shrink:0; padding:8px 14px; font-size:13px }
+.chips { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:10px; font-size:12px; color:#5a7278 }
 .chip { padding:3px 10px; border-radius:999px; background:#f2f8f6; border:1px solid #cde2dc; color:#18584e; font-size:12px }
 .chip:hover { background:#e2f3ee }
+.agent-box { margin-top:10px; padding:12px 14px; border-radius:10px; background:#f7fbfa; border:1px solid #dceae7 }
+.agent-box label { margin-top:0 }
+.agent-box p { margin:8px 0 0 }
 .info { padding:12px 16px; margin-top:20px; background:#edf8f4; color:#25675e; border-radius:10px; font-size:13px; overflow-wrap:anywhere }
 b { display:block; font-size:14px }
 .grid { display:grid; grid-template-columns:repeat(3,1fr); gap:10px }

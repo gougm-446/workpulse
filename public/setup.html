@@ -17,8 +17,19 @@
   <form id="setup">
     <section id="source">
       <h2>你的代码放在哪里？</h2>
-      <p>输入仓库路径或项目父目录，每行一个。自动查找下方四层内的 Git 仓库，跳过隐藏文件夹和 node_modules。</p>
-      <label>代码目录<textarea id="roots" rows="4" required placeholder="~/projects&#10;~/work/demo" spellcheck="false"></textarea></label>
+      <p>直接打开文件夹选择项目目录（可多选），自动查找下方四层内的 Git 仓库，跳过隐藏文件夹和 node_modules。</p>
+      <div class="field-head">
+        <span class="field-title">代码目录</span>
+        <button type="button" id="pickFolder" class="btn-pick">📁 打开文件夹选择</button>
+      </div>
+      <div id="rootList" class="root-list"></div>
+      <details id="manualBox" class="manual-box">
+        <summary>或手动输入 / 粘贴路径</summary>
+        <div class="manual-row">
+          <input id="manualInput" type="text" placeholder="如 ~/projects 或 /path/to/repo，回车添加" spellcheck="false">
+          <button type="button" id="addManual">添加</button>
+        </div>
+      </details>
       <div id="suggestions" class="chips" hidden></div>
       <label class="check"><input type="checkbox" id="linked">包含仓库登记在所选目录以外的 Worktree</label>
       <div class="info">Git 全局身份<b id="identity">正在读取…</b></div>
@@ -35,7 +46,18 @@
       <label>忽略的个人分支前缀 <em>可选</em><input id="prefix" placeholder="如 alex_，从 feature/alex_search 提取 search"></label>
       <label>合并请求链接<select id="platform"><option value="auto">自动识别 GitHub / GitLab</option><option value="github">GitHub 兼容</option><option value="gitlab">GitLab / Coding / 自建 GitLab 兼容</option></select></label>
       <label class="check"><input type="checkbox" id="ai">启用 AI 总结 <em>可选</em></label>
-      <p>需要本机已登录的 Codex CLI。点击报表的 AI 总结时，会在线归纳所选任务的标题、提交摘要、手记和待办。关闭后仍可使用全部本地看板与日报、周报、月报。</p>
+      <div id="agentBox" class="agent-box" hidden>
+        <label>选择 AI Agent
+          <select id="aiAgent">
+            <option value="joycode">JoyCode（默认）</option>
+            <option value="codex">Codex</option>
+            <option value="claude">Claude Code</option>
+            <option value="cursor">Cursor Agent</option>
+          </select>
+        </label>
+        <p id="agentHint"></p>
+      </div>
+      <p id="aiDesc">关闭后仍可使用全部本地看板与日报、周报、月报。开启并在报表点击 AI 总结时，仅发送脱敏后的任务标题、提交摘要、手记和待办。</p>
     </section>
     <div id="message" role="alert"></div>
     <footer><a href="/" id="cancel" hidden>返回看板</a><button type="button" id="back" hidden>上一步</button><button id="next" disabled>识别仓库 →</button></footer>

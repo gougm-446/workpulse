@@ -14,7 +14,7 @@ while (args.length) {
     console.log('用法: workpulse [--port 4399] [--data-dir ~/.workpulse] [--setup] [--no-open]\n本地启动开发工作台，按 Ctrl+C 停止。');
     process.exit(0);
   } else if (arg === '--version' || arg === '-v') {
-    console.log('1.1.0');
+    console.log('1.2.0');
     process.exit(0);
   } else if (arg === '--no-open') {
     openBrowser = false;
