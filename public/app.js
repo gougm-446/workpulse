@@ -8,6 +8,7 @@ const STATUS_OPTIONS = ['focus','in_progress','waiting','done','stale','archived
 const COLUMNS = STATUS_OPTIONS.filter(s=>['in_progress','waiting','done'].includes(s.key));
 
 let boardData = null;
+let boardAbort = null;
 let currentView = 'board';
 let selectedTaskId = null;
 let searchQuery = '';
@@ -55,7 +56,7 @@ async function api(url, options = {}) {
     ...options,
   });
   const data = await res.json();
-  if (res.status === 409) {
+  if (res.status === 409 && !data.cancelled) {
     location.replace('/setup.html');
     throw new Error(data.error || '请先配置工作区');
   }
@@ -63,8 +64,24 @@ async function api(url, options = {}) {
   return data;
 }
 
+function renderBoardLoading() {
+  $('boardContainer').classList.remove('list-mode');
+  $('boardContainer').innerHTML = `
+    <div class="board-loading" role="status" aria-live="polite">
+      <div class="board-spinner" aria-hidden="true"></div>
+      <h3>正在扫描本地仓库与 Worktree…</h3>
+      <p>仓库或 Worktree 较多时可能需要数秒。若需更换目录或调整规则，可随时取消扫描并进入工作区设置。</p>
+      <a href="/setup.html" class="btn btn-ghost" data-cancel-scan>取消扫描并配置工作区</a>
+    </div>
+  `;
+}
+
 async function loadBoard(refresh = false, doFetch = false) {
+  boardAbort?.abort();
+  const controller = new AbortController();
+  boardAbort = controller;
   try {
+    if (!boardData) renderBoardLoading();
     if (doFetch) {
       $('syncRemoteBtn').lastChild.textContent = '同步中...';
       $('syncRemoteBtn').disabled = true;
@@ -73,7 +90,10 @@ async function loadBoard(refresh = false, doFetch = false) {
       $('refreshBtn').disabled = true;
     }
     const qs = doFetch ? '?refresh=1&fetch=1' : refresh ? '?refresh=1' : '';
-    boardData = await api(`/api/board${qs}`,doFetch?{method:"POST"}:{});
+    boardData = await api(`/api/board${qs}`, {
+      ...(doFetch ? { method: 'POST' } : {}),
+      signal: controller.signal,
+    });
     renderAll();
     if (selectedTaskId) {
       const still = boardData.tasks.find((t) => t.id === selectedTaskId);
@@ -87,8 +107,10 @@ async function loadBoard(refresh = false, doFetch = false) {
       showToast('已重新扫描工作区与需求文档');
     }
   } catch (err) {
+    if (err.name === 'AbortError' || controller.signal.aborted) return;
     showToast(`加载失败: ${err.message}`);
   } finally {
+    if (boardAbort === controller) boardAbort = null;
     $('refreshBtn').lastChild.textContent = '刷新扫描';
     $('refreshBtn').disabled = false;
     $('syncRemoteBtn').lastChild.textContent = '同步远端';
@@ -863,6 +885,14 @@ for (const dialog of document.querySelectorAll('dialog')) {
 }
 
 document.addEventListener('click', async (e) => {
+  const setupNav = e.target.closest('a[href="/setup.html"], [data-cancel-scan]');
+  if (setupNav) {
+    e.preventDefault();
+    boardAbort?.abort();
+    boardAbort = null;
+    location.href = '/setup.html';
+    return;
+  }
   const create=e.target.closest('[data-create-in]');
   if (create) {
     $('newTaskBtn').click();

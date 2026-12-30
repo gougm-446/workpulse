@@ -213,6 +213,12 @@ test('首次启动强制引导配置、同源校验兼容 localhost 与 127.0.0.
       body: JSON.stringify({ unit: 'day', anchor: '2026-12-30', taskIds: [board.tasks[0].id], mode: 'generate' }),
     });
     assert.equal(aiRes.status, 403);
+
+    // 刷新扫描期间访问 /setup.html 不会卡顿，且能正常返回设置页
+    const refreshPromise = fetch(`${base127}/api/board?refresh=1`).catch(() => null);
+    const setupRes = await fetch(`${base127}/setup.html`);
+    assert.equal(setupRes.status, 200);
+    await refreshPromise;
   } finally {
     await new Promise((resolve) => server.close(resolve));
     setDataDir(prevDir);

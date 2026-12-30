@@ -1224,3 +1224,45 @@ dialog input:focus-visible, dialog select:focus-visible { outline: none; }
   .list-row { grid-template-columns:minmax(0,1fr); }
   .topbar-center { min-width:140px; }
 }
+
+.board-loading {
+  grid-column: 1 / -1;
+  margin: 28px auto;
+  padding: 36px 28px;
+  max-width: 460px;
+  width: 100%;
+  text-align: center;
+  background: #fff;
+  border: 1px solid #dfe9e7;
+  border-radius: 16px;
+  box-shadow: 0 10px 30px rgba(16, 45, 50, .05);
+}
+.board-loading h3 {
+  margin: 14px 0 8px;
+  font-size: 16px;
+  color: #153439;
+}
+.board-loading p {
+  margin: 0 0 18px;
+  font-size: 13px;
+  line-height: 1.65;
+  color: #60767d;
+}
+.board-loading a.btn {
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.board-spinner {
+  width: 30px;
+  height: 30px;
+  margin: 0 auto;
+  border: 3px solid #d7ebe6;
+  border-top-color: #08796a;
+  border-radius: 50%;
+  animation: wp-spin .8s linear infinite;
+}
+@keyframes wp-spin {
+  to { transform: rotate(360deg); }
+}

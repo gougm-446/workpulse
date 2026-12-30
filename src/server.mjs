@@ -1,11 +1,12 @@
 import http from 'node:http';
+import { Worker } from 'node:worker_threads';
 import { summaryRequest } from './report-ai.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
 import { normalize, globalIdentity, suggestRoots, detectAvailableAgents } from './config.mjs';
-import { discover, scanWorkspace, fetchActiveRepos } from './scanner.mjs';
+import { fetchActiveRepos } from './scanner.mjs';
 import {
   loadState,
   saveState,
@@ -75,12 +76,94 @@ async function pickFolders() {
   }
 }
 
+const WORKER_FILE = new URL('./scan-worker.mjs', import.meta.url);
 let cachedScan = null;
+let activeScan = null;
 
-function getScan(force = false, snapshot = true) {
+function makeCancelledError() {
+  return Object.assign(Error('扫描已取消'), { code: 'SCAN_CANCELLED' });
+}
+
+function runWorkerOp(op, config) {
+  let settled = false;
+  let rejectFn;
+  const worker = new Worker(WORKER_FILE, { workerData: { op, config } });
+  const promise = new Promise((resolve, reject) => {
+    rejectFn = reject;
+    worker.once('message', (msg) => {
+      if (settled) return;
+      settled = true;
+      if (msg?.ok) resolve(msg.result);
+      else reject(Error(msg?.error || '扫描失败'));
+    });
+    worker.once('error', (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    });
+    worker.once('exit', (code) => {
+      if (settled) return;
+      settled = true;
+      reject(code === 0 ? makeCancelledError() : Error('扫描进程异常退出'));
+    });
+  });
+  const cancel = () => {
+    if (!settled) {
+      settled = true;
+      rejectFn?.(makeCancelledError());
+    }
+    worker.terminate().catch(() => { });
+  };
+  return { worker, promise, cancel };
+}
+
+function cancelActiveScan() {
+  if (!activeScan) return;
+  const current = activeScan;
+  activeScan = null;
+  current.cancel();
+}
+
+async function getScan(force = false, snapshot = true, res = null) {
   const state = loadState();
-  if (!cachedScan || force || cachedScan.rootDir !== state.config.roots.join(' · ')) {
-    cachedScan = scanWorkspace(state.config);
+  const rootKey = state.config.roots.join(' · ');
+  if (!cachedScan || force || cachedScan.rootDir !== rootKey) {
+    if (force && activeScan) cancelActiveScan();
+    if (!activeScan || activeScan.rootKey !== rootKey) {
+      cancelActiveScan();
+      const job = runWorkerOp('scan', state.config);
+      const entry = {
+        rootKey,
+        waiters: 0,
+        cancel: job.cancel,
+        promise: job.promise.then((result) => {
+          if (activeScan === entry) {
+            cachedScan = result;
+            activeScan = null;
+          }
+          return result;
+        }, (err) => {
+          if (activeScan === entry) activeScan = null;
+          throw err;
+        }),
+      };
+      activeScan = entry;
+    }
+    const entry = activeScan;
+    entry.waiters += 1;
+    const onClose = () => {
+      if (res && !res.writableEnded) {
+        entry.waiters = Math.max(0, entry.waiters - 1);
+        if (entry.waiters === 0 && activeScan === entry) cancelActiveScan();
+      }
+    };
+    res?.once('close', onClose);
+    try {
+      await entry.promise;
+    } finally {
+      res?.off('close', onClose);
+      entry.waiters = Math.max(0, entry.waiters - 1);
+    }
   }
   const board = mergeScannedWithState(cachedScan, state);
   if (snapshot) writeMarkdownSnapshot(board);
@@ -162,7 +245,12 @@ const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, reqHostOrigin);
     const pathname = url.pathname;
 
+    if (pathname === '/setup.html' && req.method === 'GET') {
+      cancelActiveScan();
+      return serveStatic(req, res, pathname);
+    }
     if (pathname === '/api/config' && req.method === 'GET') {
+      cancelActiveScan();
       return sendJson(res, 200, {
         config: loadState().config,
         identity: globalIdentity(),
@@ -179,19 +267,26 @@ const server = http.createServer(async (req, res) => {
     }
     if ((pathname === '/api/preview' && req.method === 'POST') ||
         (pathname === '/api/config' && req.method === 'PATCH')) {
+      cancelActiveScan();
       let config;
       try { config = normalize(await readJsonBody(req)); }
-      catch (e) { return sendJson(res,400,{error:e.message}); }
+      catch (e) { return sendJson(res, 400, { error: e.message }); }
       if (pathname === '/api/preview') {
-        const {items,repoCount,identities} = discover(config);
-        return sendJson(res,200,{repoCount,worktrees:items.filter(i=>i.kind==='worktree').length,identities});
+        const job = runWorkerOp('discover', config);
+        const onClose = () => { if (!res.writableEnded) job.cancel(); };
+        res.once('close', onClose);
+        try {
+          const { items, repoCount, identities } = await job.promise;
+          return sendJson(res, 200, { repoCount, worktrees: items.filter(i => i.kind === 'worktree').length, identities });
+        } finally {
+          res.off('close', onClose);
+        }
       }
       const state = loadState();
-      const scan = scanWorkspace(config);
       state.config = config;
       saveState(state);
-      cachedScan = scan;
-      return sendJson(res,200,{ok:true});
+      cachedScan = null;
+      return sendJson(res, 200, { ok: true });
     }
     if (pathname==='/' || pathname==='/index.html' || pathname.startsWith('/api/')) {
       if (!loadState().config.roots.length) {
@@ -203,7 +298,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/report-summary' && req.method === 'POST') {
       const body = await readJsonBody(req);
       if (!loadState().config.ai) return sendJson(res,403,{error:'请先在工作区设置开启 AI 总结'});
-      const { board } = getScan(false, false);
+      const { board } = await getScan(false, false, res);
       return sendJson(res, 200, await summaryRequest(board, body));
     }
 
@@ -212,10 +307,10 @@ const server = http.createServer(async (req, res) => {
       const doFetch = req.method==='POST' && url.searchParams.get('fetch') === '1';
       let fetchedRepos = [];
       if (doFetch) {
-        const { board: currentBoard } = getScan(false);
+        const { board: currentBoard } = await getScan(false, true, res);
         fetchedRepos = fetchActiveRepos(currentBoard.rootDir, currentBoard.tasks);
       }
-      const { board } = getScan(force || doFetch);
+      const { board } = await getScan(force || doFetch, true, res);
       return sendJson(res, 200, {
         ...board,
         fetchedRepos,
@@ -243,7 +338,7 @@ const server = http.createServer(async (req, res) => {
       };
       state.manualTasks.unshift(task);
       saveState(state);
-      const { board } = getScan(false);
+      const { board } = await getScan(false, true, res);
       return sendJson(res, 201, { task, board });
     }
 
@@ -296,7 +391,7 @@ const server = http.createServer(async (req, res) => {
         state.dailyLogs.push({ taskId, createdAt: now, changes });
       }
       saveState(state);
-      const { board } = getScan(false);
+      const { board } = await getScan(false, true, res);
       return sendJson(res, 200, { ok: true, board });
     }
 
@@ -315,7 +410,7 @@ const server = http.createServer(async (req, res) => {
         };
       }
       saveState(state);
-      const { board } = getScan(false);
+      const { board } = await getScan(false, true, res);
       return sendJson(res, 200, { ok: true, board });
     }
 
@@ -334,14 +429,14 @@ const server = http.createServer(async (req, res) => {
       };
       state.notes[taskId].unshift(note);
       saveState(state);
-      const { board } = getScan(false);
+      const { board } = await getScan(false, true, res);
       return sendJson(res, 201, { note, board });
     }
 
     if (pathname === '/api/open-path' && req.method === 'POST') {
       const body = await readJsonBody(req);
       const targetPath = String(body.path || '');
-      const allowed = getScan(false,false).board.tasks.some(t=>t.requirement?.path===targetPath || t.worktrees.some(w=>w.path===targetPath));
+      const allowed = (await getScan(false, false, res)).board.tasks.some(t=>t.requirement?.path===targetPath || t.worktrees.some(w=>w.path===targetPath));
       if (!allowed || !targetPath || !fs.existsSync(targetPath)) {
         return sendJson(res, 400, { error: '路径不存在' });
       }
@@ -351,9 +446,17 @@ const server = http.createServer(async (req, res) => {
 
     serveStatic(req, res, pathname);
   } catch (err) {
-    sendJson(res, 500, { error: err.message || 'Internal Server Error' });
+    if (err?.code === 'SCAN_CANCELLED') {
+      if (!res.destroyed && !res.writableEnded) sendJson(res, 409, { error: '扫描已取消', cancelled: true });
+      return;
+    }
+    if (!res.destroyed && !res.writableEnded) {
+      sendJson(res, 500, { error: err.message || 'Internal Server Error' });
+    }
   }
 });
+
+server.on('close', cancelActiveScan);
 
 export function start(port, openBrowser, openSetup = false) {
   server.on('error', error => {

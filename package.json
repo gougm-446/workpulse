@@ -1,6 +1,6 @@
 {
   "name": "workpulse",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "WorkPulse 本地多仓库任务看板与开发进展工作台",
   "private": true,
   "type": "module",
@@ -20,6 +20,7 @@
     "src/server.mjs",
     "src/config.mjs",
     "src/scanner.mjs",
+    "src/scan-worker.mjs",
     "src/store.mjs",
     "src/report-ai.mjs",
     "public/index.html",
