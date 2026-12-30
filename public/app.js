@@ -146,17 +146,19 @@ function workOptions(task,kind) {
   const compare=['test','release'].includes(kind);
   return task.worktrees.flatMap(w=>{
     const label=w.repoName+' · '+w.branch;
+    const mrUrl=w.links?.mrListUrl || w.links?.repoUrl || '';
+    const copyBranch=branchLabel(w) ? w.branch : '';
     if (kind==='folder') return [{label,path:w.path}];
-    if (!compare) return w.links?.compareUrl ? [{label,url:w.links.compareUrl}] : [];
+    if (!compare) return mrUrl ? [{label,url:mrUrl,copyBranch}] : [];
     if (!unmerged(w.mergeStatus?.[kind]) || w.branch===kind || w.branch==='DETACHED') return [];
     const target=boardData.config[kind];
-    return [{label:label+' → '+target,url:w.links?.[kind] || '',
+    return [{label:label+' → '+target,url:mrUrl,copyBranch,
       copy:w.repoName+' · '+w.branch+' → '+target}];
   });
 }
 
 function workLink(option,label,cls,mark='') {
-  if (option.url) return repoLink(option.url,option.label,label,cls,mark);
+  if (option.url) return repoLink(option.url,option.label,label,cls,mark,option.copyBranch||'');
   const attr=option.path?'data-open-path':'data-copy-merge';
   return `<button class="${cls}" ${attr}="${escapeHtml(option.path||option.copy)}"
     title="${escapeHtml(option.path || '复制合并信息 '+option.copy)}">${mark}${escapeHtml(label)}</button>`;
@@ -398,7 +400,7 @@ function renderMergeBar(task) {
   return `<div class="merge-bar">${pills.join('')}</div>`;
 }
 
-function repoLink(url, title, label, className, mark = '') {
+function repoLink(url, title, label, className, mark = '', copyBranch = '') {
   // Only allow web links, and never pass credentials from an HTTPS git remote.
   let dest;
   try {
@@ -408,8 +410,12 @@ function repoLink(url, title, label, className, mark = '') {
   }
   if (!['https:', 'http:'].includes(dest.protocol)) return '';
   dest.username = dest.password = dest.search = dest.hash = '';
-  return `<a class="${className}" href="${escapeHtml(dest.href)}" target="_blank" rel="noopener noreferrer"
-    data-repo-title="${escapeHtml(title)}" title="${escapeHtml(title)} · 在新的浏览器标签页打开">${mark}${escapeHtml(label)} ↗</a>`;
+  const branchAttr = copyBranch ? ` data-copy-branch="${escapeHtml(copyBranch)}"` : '';
+  const tip = copyBranch
+    ? `${title} · 点击打开合并请求页并自动复制分支名`
+    : `${title} · 在新的浏览器标签页打开`;
+  return `<a class="${className}" href="${escapeHtml(dest.href)}" target="_blank" rel="noopener noreferrer"${branchAttr}
+    data-repo-title="${escapeHtml(title)}" title="${escapeHtml(tip)}">${mark}${escapeHtml(label)} ↗</a>`;
 }
 
 function renderRepoBadges(task) {
@@ -720,7 +726,7 @@ function renderDrawer(task) {
               ${w.unpushed ? `<span class="badge badge-unpushed">未推送 ${w.unpushed}</span>` : ''}
             </div>
             <div class="wt-actions">
-              ${w.links?.compareUrl ? repoLink(w.links.compareUrl, `${w.repoName} · ${w.branch}`, '提MR', 'btn btn-primary btn-sm link-btn') : ''}
+              ${(w.links?.mrListUrl || w.links?.repoUrl) && branchLabel(w) ? repoLink(w.links.mrListUrl || w.links.repoUrl, `${w.repoName} · 合并请求`, '提MR', 'btn btn-primary btn-sm link-btn', '', w.branch) : ''}
               ${w.links?.mrListUrl ? repoLink(w.links.mrListUrl, `${w.repoName} · MR`, '合并请求', 'btn btn-ghost btn-sm link-btn') : ''}
               ${branchLabel(w) ? `<button class="btn btn-ghost btn-sm" data-copy-text="${escapeHtml(w.branch)}">复制分支</button>` : ''}
               <button class="btn btn-ghost btn-sm" data-open-path="${escapeHtml(w.path)}">打开目录</button>
@@ -900,6 +906,15 @@ document.addEventListener('click', async (e) => {
   const link = e.target.closest('a[data-repo-title]');
   if (link) {
     rememberRepoLink(link);
+    const branch = link.dataset.copyBranch;
+    if (branch) {
+      try {
+        await navigator.clipboard.writeText(branch);
+        showToast(`已复制分支 ${branch}，正在打开合并请求页`);
+      } catch {
+        showToast(`正在打开合并请求页，请手动复制分支：${branch}`);
+      }
+    }
     return;
   }
 
