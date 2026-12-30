@@ -168,7 +168,7 @@ function workOptions(task,kind) {
   const compare=['test','release'].includes(kind);
   return task.worktrees.flatMap(w=>{
     const label=w.repoName+' · '+w.branch;
-    const mrUrl=w.links?.mrListUrl || w.links?.repoUrl || '';
+    const mrUrl=w.links?.mrCreateUrl || w.links?.mrListUrl || w.links?.repoUrl || '';
     const copyBranch=branchLabel(w) ? w.branch : '';
     if (kind==='folder') return [{label,path:w.path}];
     if (!compare) return mrUrl ? [{label,url:mrUrl,copyBranch}] : [];
@@ -544,7 +544,7 @@ function renderTaskCardHtml(t, isFocus = false) {
     : '';
 
   const latestNote = t.notes?.[0]
-    ? `<div class="card-note-preview">手记 · ${escapeHtml(t.notes[0].text)}</div>`
+    ? `<div class="card-note-preview is-note" title="${escapeHtml(t.notes[0].text)}"><span class="note-tag">手记</span>${escapeHtml(t.notes[0].text)}</div>`
     : t.recentCommits?.[0]
       ? `<div class="card-note-preview">最新提交 · ${escapeHtml(t.recentCommits[0].subject)}</div>`
       : '';
@@ -748,7 +748,7 @@ function renderDrawer(task) {
               ${w.unpushed ? `<span class="badge badge-unpushed">未推送 ${w.unpushed}</span>` : ''}
             </div>
             <div class="wt-actions">
-              ${(w.links?.mrListUrl || w.links?.repoUrl) && branchLabel(w) ? repoLink(w.links.mrListUrl || w.links.repoUrl, `${w.repoName} · 合并请求`, '提MR', 'btn btn-primary btn-sm link-btn', '', w.branch) : ''}
+              ${(w.links?.mrCreateUrl || w.links?.mrListUrl || w.links?.repoUrl) && branchLabel(w) ? repoLink(w.links.mrCreateUrl || w.links.mrListUrl || w.links.repoUrl, `${w.repoName} · 新建合并请求`, '提MR', 'btn btn-primary btn-sm link-btn', '', w.branch) : ''}
               ${w.links?.mrListUrl ? repoLink(w.links.mrListUrl, `${w.repoName} · MR`, '合并请求', 'btn btn-ghost btn-sm link-btn') : ''}
               ${branchLabel(w) ? `<button class="btn btn-ghost btn-sm" data-copy-text="${escapeHtml(w.branch)}">复制分支</button>` : ''}
               <button class="btn btn-ghost btn-sm" data-open-path="${escapeHtml(w.path)}">打开目录</button>

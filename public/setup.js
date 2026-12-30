@@ -4,7 +4,7 @@ let second = false;
 let busy = false;
 let selectedRoots = [];
 let detectedAgents = [];
-const fields = ['main', 'test', 'release', 'prefix', 'platform', 'aiAgent'];
+const fields = ['main', 'test', 'release', 'prefix', 'platform', 'mrTemplate', 'aiAgent'];
 
 async function request(url, method = 'GET', body) {
   const init = { method };

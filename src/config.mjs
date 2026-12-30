@@ -14,7 +14,7 @@ export const AI_AGENT_IDS = AI_AGENTS.map((a) => a.id);
 
 export const defaults = {
   roots: [], emails: [], main: '', test: 'test', release: 'release', prefix: '',
-  platform: 'auto', linked: false, ai: false, aiAgent: 'joycode'
+  platform: 'auto', mrTemplate: '', linked: false, ai: false, aiAgent: 'joycode'
 };
 
 export function normalize(input) {
@@ -49,6 +49,9 @@ export function normalize(input) {
   config.aiAgent = AI_AGENT_IDS.includes(input.aiAgent) ? input.aiAgent : defaults.aiAgent;
   config.prefix = String(input.prefix || '').trim().slice(0, 64);
   if (['github', 'gitlab', 'auto'].includes(input.platform)) config.platform = input.platform;
+  const tpl = String(input.mrTemplate || '').trim().slice(0, 300);
+  if (tpl && !/^https?:\/\//i.test(tpl.replace('{repo}', 'https://x'))) throw Error('合并请求地址模板需以 http(s):// 或 {repo} 开头');
+  config.mrTemplate = tpl;
   const emails = Array.isArray(input.emails) ? input.emails : [];
   config.emails = [...new Set(emails.map(e => String(e).trim().toLowerCase()).filter(Boolean))];
   if (config.emails.some(e => !/^\S+@\S+$/.test(e))) throw Error('请检查提交邮箱，用逗号分隔');

@@ -112,7 +112,23 @@ test('自动识别自定义主干、按需包含目录外 Worktree，并剥离�
     assert.ok(!JSON.stringify(linkedScan).includes('secret'));
     assert.ok(!JSON.stringify(linkedScan).includes('my_token'));
     assert.equal(wt.links.compareUrl, 'https://gitlab.example.test/group/app/-/compare/trunk...feature%2Fdemo_search');
+    assert.equal(wt.links.mrCreateUrl, 'https://gitlab.example.test/group/app/-/merge_requests/new');
     assert.equal(wt.links.test, 'https://gitlab.example.test/group/app/-/compare/qa...feature%2Fdemo_search');
+
+    // 支持自定义新建合并请求地址模板（如 Coding / 内部托管平台 /compare）
+    const tplCfg = normalize({
+      roots: [projectsDir],
+      main: '',
+      test: 'qa',
+      release: 'release',
+      prefix: 'demo_',
+      platform: 'auto',
+      mrTemplate: 'https://code.example.test/codingRoot/{path}/compare',
+      linked: true,
+    });
+    const tplScan = scanWorkspace(tplCfg);
+    assert.equal(tplScan.tasks[0].worktrees[0].links.mrCreateUrl, 'https://code.example.test/codingRoot/group/app/compare');
+    assert.throws(() => normalize({ roots: [projectsDir], mrTemplate: 'javascript:alert(1)' }), /模板/);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

@@ -142,12 +142,17 @@ function buildRepoLinks(webUrl, branch, envRole, config) {
   const host = new URL(webUrl).hostname;
   const platform = config.platform!=='auto' ? config.platform :
     /(^|\.)gitlab\./i.test(host) ? 'gitlab' : /(^|\.)github\./i.test(host) ? 'github' : '';
-  if (!platform) return {repoUrl:webUrl};
+  const webPath = new URL(webUrl).pathname.replace(/^\/+|\/+$/g,'');
+  const fromTemplate = config.mrTemplate ? config.mrTemplate
+    .replaceAll('{repo}', webUrl).replaceAll('{path}', webPath) : '';
+  const mrCreateUrl = fromTemplate ||
+    (platform==='gitlab' ? webUrl+'/-/merge_requests/new' : webUrl+'/compare');
+  if (!platform) return {repoUrl:webUrl, mrCreateUrl};
   const lab = platform==='gitlab';
   const compare = name => !branch || branch==='DETACHED' || name===branch ? '' :
     webUrl+(lab?'/-/compare/':'/compare/')+encodeURIComponent(name)+'...'+encodeURIComponent(branch);
   return {
-    repoUrl:webUrl, mrListUrl:webUrl+(lab?'/-/merge_requests':'/pulls'),
+    repoUrl:webUrl, mrListUrl:webUrl+(lab?'/-/merge_requests':'/pulls'), mrCreateUrl,
     compareUrl:compare(['test','release'].includes(envRole) ? config[envRole] : config.main),
     test:compare(config.test), release:compare(config.release)
   };
