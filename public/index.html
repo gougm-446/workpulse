@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="referrer" content="same-origin" />
+  <title>WorkPulse · 个人开发任务看板</title>
+  <link rel="stylesheet" href="/styles.css?v=11" />
+  <link rel="stylesheet" href="/calendar.css?v=1" />
+  <link rel="stylesheet" href="/reports.css?v=2" />
+  <link rel="stylesheet" href="/workspace.css?v=1" />
+</head>
+<body>
+  <nav class="tabbar" id="tabbar" aria-label="任务看板与最近打开的仓库">
+    <div class="brand">
+      <svg class="logo" width="33" height="33" viewBox="0 0 36 36" aria-hidden="true">
+        <rect width="36" height="36" rx="11" fill="#8ef0cf"/>
+        <path d="M5 18h6l4-10 5 20 4-10h7" fill="none" stroke="#0e3936" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round"/>
+      </svg>
+      <h1>WorkPulse</h1>
+    </div>
+    <div class="nav-heading">工作空间</div>
+    <button data-icon="board" class="ws-tab active" id="boardTab" data-tip="回到任务看板，查看或调整任务状态" data-period="">
+      <span>任务看板</span>
+    </button>
+    <button class="ws-tab" data-icon="day" data-period="day" data-tip="查看所选日期的日报，按需求总结当天进展">日进展</button>
+    <button class="ws-tab" data-icon="week" data-period="week" data-tip="查看所选日期所在周的进展和待办，周一开始">周进展</button>
+    <button class="ws-tab" data-icon="month" data-period="month" data-tip="查看所选月份的需求进展和待办">月进展</button>
+    <a href="/setup.html" class="ws-tab" style="text-decoration:none" data-icon="settings" data-tip="修改扫描目录、分支规则与 AI 总结开关">工作区设置</a>
+    <div class="nav-heading recents-heading">最近访问</div>
+    <div id="repoTabs"></div>
+    <div class="recent-empty">打开过的仓库和 MR 会显示在这里</div>
+    <div class="sidebar-foot">
+      <svg viewBox="0 0 210 192" id="contours" stroke="currentColor" fill="none" aria-hidden="true"></svg>
+      <div class="local-label"><i></i> 本地工作区</div>
+      <div class="scan-meta" id="scanMeta">正在扫描工作区...</div>
+    </div>
+  </nav>
+
+  <header class="topbar">
+    <div class="topbar-center" data-icon="search">
+      <input
+        type="search"
+        id="searchInput"
+        class="search-input"
+        placeholder="搜索任务、分支、仓库或卡点"
+      />
+      <kbd>/</kbd>
+      <button id="clearSearch" hidden aria-label="清空搜索">×</button>
+    </div>
+
+    <div class="topbar-right">
+      <button class="btn btn-ghost" data-icon="recap" id="recapBtn" data-tip="直接打开今天的日报，查看进展和待处理事项">今日复盘</button>
+      <button class="btn btn-primary" data-icon="plus" id="newTaskBtn" data-tip="手动记录任务，无需先创建 Git 分支">新建任务</button>
+      <button class="btn btn-ghost" data-icon="sync" id="syncRemoteBtn" data-tip="从远端获取活跃仓库的最新分支信息，重新检查合并状态。不会切换分支或改动代码">同步远端</button>
+      <button class="btn btn-ghost" data-icon="refresh" id="refreshBtn" data-tip="重新读取本地分支、提交和需求文档，更新看板。不会拉取远端">刷新扫描</button>
+    </div>
+  </header>
+
+  <main class="main">
+    <section id="progressView">
+      <div class="report-sidebar">
+        <button id="toggleCalendar" class="btn btn-ghost" aria-expanded="false" aria-controls="calendar">展开日历</button>
+        <aside id="calendar" class="report-calendar"></aside>
+        <div id="attention"></div>
+      </div>
+      <div class="report-main">
+        <header class="report-toolbar">
+          <div class="report-period">
+            <h2 id="reportTitle">工作日报</h2>
+            <div class="period-tools">
+              <button id="periodPrev" data-shift="-1" aria-label="上一周期" data-tip="上一周期">‹</button>
+              <label class="period-picker">
+                <span id="periodRange"></span>
+                <input type="date" id="periodDate" aria-label="选择日期"/>
+              </label>
+              <button data-shift="1" id="periodNext" aria-label="下一周期" data-tip="下一周期">›</button>
+              <button id="periodToday" data-tip="返回今天所在的报告周期"></button>
+            </div>
+          </div>
+          <div class="report-buttons">
+            <button class="btn btn-primary" id="generateAI" disabled data-tip="使用已登录的 Codex 在线生成，结果缓存在本机">
+              <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round" aria-hidden="true">
+                <path d="M8 3q1 7 7 7-6 1-7 8-1-7-7-8 6-1 7-7Z"/><path d="M16 1v6m-3-3h6"/>
+              </svg><span id="generateLabel">AI 总结</span>
+            </button>
+            <button class="btn btn-ghost" id="copyReport" data-tip="复制当前报告为 Markdown，方便粘贴到工作文档" disabled>复制日报</button>
+          </div>
+        </header>
+        <div id="reportStatus" role="status"></div>
+        <div id="progressContent"></div>
+      </div>
+    </section>
+    <div class="board-heading">
+      <div class="heading-title"><h2>任务看板</h2><span id="boardDate"></span></div>
+      <div class="board-controls">
+      <label class="toggle-chip" data-tip="在看板底部显示搁置和归档的任务，可重新移回工作栏">
+        <input type="checkbox" id="showStaleToggle" />
+        <span>搁置及归档</span>
+      </label>
+      <div class="segmented" id="viewSwitch">
+        <button class="seg-btn active" data-icon="board" aria-pressed="true" data-view="board" data-tip="按状态分栏显示，拖动卡片即可更新状态">看板</button>
+        <button class="seg-btn" data-icon="list" aria-pressed="false" data-view="list" data-tip="用紧凑清单查看任务、分支和最近进展">清单</button>
+      </div>
+      </div>
+    </div>
+    <section class="stats-bar" id="statsBar"></section>
+
+    <section id="filters" aria-label="快捷筛选"></section>
+    <div id="noMatches" hidden role="status">没有匹配的任务<button id="resetBoard" class="btn btn-ghost">清空搜索和筛选</button></div>
+    <section class="focus-section" id="focusSection" data-drop-status="focus"></section>
+
+    <section class="board-container" id="boardContainer"></section>
+
+    <section class="stale-section hidden" id="staleSection"></section>
+    <details class="stale-section hidden" id="trash">
+      <summary>回收站（<span id="trashCount"></span>）</summary>
+      <div id="trashList"></div>
+    </details>
+  </main>
+
+  <!-- Right Detail Drawer -->
+  <div class="drawer-backdrop hidden" id="drawerBackdrop"></div>
+  <aside class="drawer hidden" id="detailDrawer" aria-label="任务详情">
+    <div class="drawer-header">
+      <div class="drawer-header-top">
+        <span class="badge" id="drawerSourceBadge"></span>
+        <button class="icon-btn" id="closeDrawerBtn" title="关闭">✕</button>
+      </div>
+      <input type="text" id="drawerTitleInput" class="drawer-title-input" />
+      <div class="drawer-status-row" id="drawerStatusRow"></div>
+    </div>
+
+    <div class="drawer-body">
+      <div class="field-group">
+        <label for="drawerGroup">需求组（相同名称合并到一份进展）</label>
+        <input class="text-input" id="drawerGroup" list="groupChoices" maxlength="60" placeholder="选择或输入组名，回车保存"/>
+        <datalist id="groupChoices"></datalist>
+      </div>
+      <div class="field-group">
+        <label for="drawerNextStep">下一步行动（回车保存）</label>
+        <input
+          type="text"
+          id="drawerNextStep"
+          class="text-input"
+          placeholder="写一句最具体的下一步，比如：发起合并请求或确认验收范围"
+        />
+      </div>
+
+      <div class="field-group">
+        <label for="drawerBlocker">当前卡点 / 依赖</label>
+        <input
+          type="text"
+          id="drawerBlocker"
+          class="text-input"
+          placeholder="没有卡点可留空"
+        />
+      </div>
+
+      <div class="drawer-section" id="drawerReqSection"></div>
+      <div class="drawer-section" id="drawerWtSection"></div>
+
+      <div class="drawer-section">
+        <div class="section-title-row">
+          <h3>进度时间线</h3>
+        </div>
+        <form id="noteForm" class="note-form">
+          <input
+            type="text"
+            id="noteInput"
+            class="text-input"
+            placeholder="随手记一条进展，按回车记录..."
+            autocomplete="off"
+          />
+          <button type="submit" class="btn btn-primary btn-sm">记录</button>
+        </form>
+        <div class="timeline" id="drawerTimeline"></div>
+      </div>
+    </div>
+
+    <div class="drawer-footer">
+      <span class="muted-text" id="drawerMetaFooter"></span>
+      <div>
+        <button class="btn btn-ghost btn-sm" id="archiveTaskBtn">归档</button>
+        <button class="btn btn-danger-ghost btn-sm" id="deleteTaskBtn">删除任务</button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- New Task Modal -->
+  <dialog id="workDialog" aria-labelledby="workTitle">
+    <div class="modal">
+      <div class="modal-header"><h2 id="workTitle"></h2><button class="icon-btn" data-dismiss aria-label="关闭">×</button></div>
+      <div id="workOptions"></div>
+    </div>
+  </dialog>
+
+  <dialog id="newTaskModal" aria-labelledby="newHeading">
+    <div class="modal">
+      <div class="modal-header">
+        <h2 data-icon="plus" id="newHeading">新建任务</h2>
+        <button class="icon-btn" data-dismiss>✕</button>
+      </div>
+      <form id="newTaskForm" class="modal-body" novalidate>
+        <div class="field-group">
+          <label>任务标题 *</label>
+          <input type="text" id="newTitle" class="text-input" required placeholder="例如：确认搜索功能的验收范围" />
+        </div>
+        <div class="field-row">
+          <div class="field-group">
+            <label>初始分组</label>
+            <select id="newStatus" class="select-input">
+              <option value="focus">当前主线</option>
+              <option value="in_progress" selected>推进中</option>
+              <option value="waiting">等待评审 / 外部</option>
+            </select>
+          </div>
+          <div class="field-group">
+            <label>类型</label>
+            <select id="newCategory" class="select-input">
+              <option value="requirement">需求</option>
+              <option value="feature">开发</option>
+              <option value="bugfix">修复</option>
+              <option value="other" selected>事务/沟通</option>
+            </select>
+          </div>
+        </div>
+        <div class="field-group">
+          <label>下一步行动</label>
+          <input type="text" id="newNextStep" class="text-input" placeholder="可选" />
+        </div>
+        <div id="createError" role="alert"></div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" data-dismiss>取消</button>
+          <button type="submit" class="btn btn-primary">创建任务</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <dialog id="taskDialog" aria-labelledby="actionTitle" aria-describedby="actionNote">
+    <form id="actionForm" novalidate>
+      <div class="dialog-heading">
+        <span class="action-icon">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path class="trash-icon" d="M3 6h18M9 6V3h6v3M5 6l1 14q0 1 1 1h10q1 0 1-1l1-14M10 10v7m4-7v7"/>
+            <path class="edit-icon" d="M14 5l5 5M4 15L16 3a2 2 0 0 1 3 0l2 2a2 2 0 0 1 0 3L9 20l-6 1z"/>
+          </svg>
+        </span>
+        <h2 id="actionTitle"></h2>
+        <button type="button" class="icon-btn" data-dismiss aria-label="关闭">×</button>
+      </div>
+      <div id="actionTarget"></div>
+      <label id="renameField">任务名称<input class="text-input" id="renameInput" autocomplete="off"></label>
+      <p id="actionNote"></p>
+      <div id="actionError" role="alert"></div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" id="actionCancel" data-dismiss>取消</button>
+        <button type="submit" class="btn btn-primary" id="actionSubmit"></button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="topTip" role="tooltip" hidden></div>
+  <div id="dropBar" hidden></div>
+  <div class="toast hidden" id="toast" role="status"></div>
+
+  <script type="module" src="/app.js?v=11"></script>
+</body>
+</html>

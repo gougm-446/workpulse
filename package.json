@@ -1,0 +1,39 @@
+{
+  "name": "workpulse",
+  "version": "1.1.0",
+  "description": "WorkPulse 本地多仓库任务看板与开发进展工作台",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "workpulse": "src/cli.mjs"
+  },
+  "scripts": {
+    "start": "node src/cli.mjs",
+    "test": "node --test"
+  },
+  "files": [
+    "README.md",
+    "src/cli.mjs",
+    "src/server.mjs",
+    "src/config.mjs",
+    "src/scanner.mjs",
+    "src/store.mjs",
+    "src/report-ai.mjs",
+    "public/index.html",
+    "public/styles.css",
+    "public/workspace.css",
+    "public/app.js",
+    "public/visuals.js",
+    "public/setup.html",
+    "public/setup.css",
+    "public/setup.js",
+    "public/progress.js",
+    "public/calendar.js",
+    "public/calendar.css",
+    "public/report-view.js",
+    "public/reports.css"
+  ]
+}

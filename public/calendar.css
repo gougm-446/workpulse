@@ -1,0 +1,145 @@
+.report-calendar .cal-content {
+  --cal-blue: var(--primary, #245bcc);
+  --cal-tint: #eaf1ff;
+  padding: 16px;
+  color: #1b3350;
+  font-variant-numeric: tabular-nums;
+}
+.report-calendar .cal-heading {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 14px;
+}
+.report-calendar .cal-heading strong {
+  font-size: 16px;
+  font-weight: 650;
+  margin-right: auto;
+}
+.report-calendar button {
+  background: none;
+  color: inherit;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.report-calendar .cal-heading button {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  color: #435975;
+}
+.report-calendar .cal-heading button:hover:not(:disabled) {
+  color: var(--cal-blue);
+  background: var(--cal-tint);
+}
+.report-calendar .cal-labels,
+.report-calendar .cal-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0,1fr));
+  text-align: center;
+}
+.report-calendar .cal-labels {
+  color: #516783;
+  margin-bottom: 6px;
+  font-size: 12px;
+}
+.report-calendar .cal-labels span:nth-last-child(-n+2),
+.report-calendar .cal-days button:nth-child(7n),
+.report-calendar .cal-days button:nth-child(7n-1) { color: #73849a; }
+.report-calendar .cal-days {
+  position: relative;
+  row-gap: 4px;
+}
+.report-calendar .cal-days button {
+  transform: none;
+  font-size: 13px;
+  font-weight: 500;
+  height: 34px;
+}
+.report-calendar .cal-days button.outside { color: #92a0b4; }
+.report-calendar .cal-days button:disabled { opacity: 1; color: #bdc6d4; cursor: default; }
+.report-calendar .cal-days button.in-range { background: var(--cal-tint); color: #1e4ca9; }
+.report-calendar .cal-days .range-start,
+.report-calendar .cal-days .in-range:nth-child(7n+1) { border-radius: 9px 0 0 9px; }
+.report-calendar .cal-days .range-end,
+.report-calendar .cal-days .in-range:nth-child(7n) { border-top-right-radius: 9px; border-bottom-right-radius: 9px; }
+.report-calendar .cal-days button > span:first-child {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: min(34px, 100%);
+  height: 34px;
+  border-radius: 9px;
+}
+.report-calendar .cal-days button[aria-current] > span:first-child {
+  box-shadow: inset 0 0 0 1.5px var(--cal-blue);
+  font-weight: 650;
+  color: var(--cal-blue);
+}
+.report-calendar .cal-days button:not(:disabled):hover > span:first-child,
+.report-calendar .cal-days button:focus-visible > span:first-child {
+  background: #d9e7ff;
+  color: #143d8d;
+}
+.report-calendar .cal-days button.picked > span:first-child {
+  background: var(--cal-blue);
+  color: white;
+}
+.report-calendar .cal-days button.picked[aria-current] > span:first-child {
+  box-shadow: inset 0 0 0 2px var(--cal-blue), inset 0 0 0 3px #fff;
+}
+.report-calendar .cal-days .has-activity > span:first-child::after,
+.report-calendar .cal-legend span::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--cal-blue);
+}
+.report-calendar .cal-days .has-activity > span:first-child::after { position: absolute; bottom: 3px; }
+.report-calendar .cal-days .picked.has-activity > span:first-child::after { background: white; bottom: 4px; }
+.report-calendar .cal-hint,
+.report-calendar .cal-hover {
+  text-align: center;
+  color: #657792;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 24px;
+  grid-column: 1 / -1;
+  margin-top: 5px;
+}
+.report-calendar .cal-hover {
+  position: absolute;
+  inset: auto 0 0;
+  background: white;
+  visibility: hidden;
+  color: #264777;
+  pointer-events: none;
+}
+.report-calendar .cal-days button:hover .cal-hover,
+.report-calendar .cal-days:not(:hover) button:focus-visible .cal-hover { visibility: visible; }
+.report-calendar .cal-legend {
+  margin-top: 11px;
+  border-top: 1px solid #e8eef6;
+  padding-top: 13px;
+  display: flex;
+  justify-content: space-around;
+  color: #516580;
+  font-size: 12px;
+}
+.report-calendar .cal-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.report-calendar .cal-legend .cal-today::before,
+.report-calendar .cal-legend .cal-selected::before {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  box-sizing: border-box;
+  background: white;
+  border: 1.5px solid var(--cal-blue);
+}
+.report-calendar .cal-legend .cal-selected::before { background: #d5e4ff; border-color: #bfd6ff; }
+.report-calendar .cal-legend .cal-one-day::before { background: var(--cal-blue); border-color: var(--cal-blue); }

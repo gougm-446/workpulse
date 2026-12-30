@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WorkPulse · 工作区设置</title>
+<link rel="stylesheet" href="/setup.css">
+</head>
+<body>
+<main>
+  <aside>
+    <strong><svg width="32" height="32" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="11" fill="#8ef0cf"/><path d="M5 18h6l4-10 5 20 4-10h7" fill="none" stroke="#0e3936" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round"/></svg>WorkPulse</strong>
+    <h1 id="title">创建你的<br>本地工作台</h1>
+    <ol><li aria-current="step">连接代码目录</li><li>确认扫描规则</li></ol>
+    <small>配置、任务和手记仅保存在本机。<br>首次扫描不会拉取远端或调用 AI。</small>
+  </aside>
+  <form id="setup">
+    <section id="source">
+      <h2>你的代码放在哪里？</h2>
+      <p>输入仓库路径或项目父目录，每行一个。自动查找下方四层内的 Git 仓库，跳过隐藏文件夹和 node_modules。</p>
+      <label>代码目录<textarea id="roots" rows="4" required placeholder="~/projects&#10;~/work/demo" spellcheck="false"></textarea></label>
+      <div id="suggestions" class="chips" hidden></div>
+      <label class="check"><input type="checkbox" id="linked">包含仓库登记在所选目录以外的 Worktree</label>
+      <div class="info">Git 全局身份<b id="identity">正在读取…</b></div>
+      <label>指定提交邮箱 <em>可选</em><input id="emails" type="text" placeholder="留空使用各仓库的 Git 邮箱，多个邮箱用逗号分隔"></label>
+    </section>
+    <section id="rules" hidden>
+      <h2>确认扫描规则</h2>
+      <div class="info" role="status"><b id="summary"></b><span id="detected"></span></div>
+      <div class="grid">
+        <label>主干<input id="main" placeholder="自动识别"></label>
+        <label>测试分支<input id="test" required></label>
+        <label>发布分支<input id="release" required></label>
+      </div>
+      <label>忽略的个人分支前缀 <em>可选</em><input id="prefix" placeholder="如 alex_，从 feature/alex_search 提取 search"></label>
+      <label>合并请求链接<select id="platform"><option value="auto">自动识别 GitHub / GitLab</option><option value="github">GitHub 兼容</option><option value="gitlab">GitLab / Coding / 自建 GitLab 兼容</option></select></label>
+      <label class="check"><input type="checkbox" id="ai">启用 AI 总结 <em>可选</em></label>
+      <p>需要本机已登录的 Codex CLI。点击报表的 AI 总结时，会在线归纳所选任务的标题、提交摘要、手记和待办。关闭后仍可使用全部本地看板与日报、周报、月报。</p>
+    </section>
+    <div id="message" role="alert"></div>
+    <footer><a href="/" id="cancel" hidden>返回看板</a><button type="button" id="back" hidden>上一步</button><button id="next" disabled>识别仓库 →</button></footer>
+  </form>
+</main>
+<script type="module" src="/setup.js"></script>
+</body>
+</html>

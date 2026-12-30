@@ -1,0 +1,309 @@
+import http from 'node:http';
+import { summaryRequest } from './report-ai.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { execFile } from 'node:child_process';
+import { normalize, globalIdentity, suggestRoots } from './config.mjs';
+import { discover, scanWorkspace, fetchActiveRepos } from './scanner.mjs';
+import {
+  loadState,
+  saveState,
+  mergeScannedWithState,
+  writeMarkdownSnapshot,
+  getDataDir,
+  getSnapshotPath,
+} from './store.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PUBLIC_DIR = path.join(__dirname, '..', 'public');
+const HOST = '127.0.0.1';
+
+function openLocal(target) {
+  const program = process.platform==='darwin' ? 'open' : process.platform==='win32' ? 'explorer.exe' : 'xdg-open';
+  execFile(program,[target],err=>{
+    if (err) console.warn('自动打开失败，请手动打开本地地址或目录。');
+  });
+}
+
+let cachedScan = null;
+
+function getScan(force = false, snapshot = true) {
+  const state = loadState();
+  if (!cachedScan || force || cachedScan.rootDir !== state.config.roots.join(' · ')) {
+    cachedScan = scanWorkspace(state.config);
+  }
+  const board = mergeScannedWithState(cachedScan, state);
+  if (snapshot) writeMarkdownSnapshot(board);
+  return { board, state };
+}
+
+function sendJson(res, status, data) {
+  const body = JSON.stringify(data);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+  });
+  res.end(body);
+}
+
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    req.setEncoding('utf8');
+    let raw = '';
+    req.on('data', (chunk) => {
+      raw += chunk;
+      if (raw.length > 1024 * 1024) {
+        reject(new Error('Body too large'));
+      }
+    });
+    req.on('end', () => {
+      if (!raw) return resolve({});
+      try {
+        resolve(JSON.parse(raw));
+      } catch {
+        reject(new Error('Invalid JSON'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+};
+
+function serveStatic(req, res, pathname) {
+  let filePath = path.join(PUBLIC_DIR, pathname === '/' ? 'index.html' : pathname);
+  const resolved = path.resolve(filePath);
+  if (!resolved.startsWith(PUBLIC_DIR)) {
+    res.writeHead(403);
+    res.end('Forbidden');
+    return;
+  }
+  if (!fs.existsSync(resolved) || fs.statSync(resolved).isDirectory()) {
+    res.writeHead(404);
+    res.end('Not Found');
+    return;
+  }
+  const ext = path.extname(resolved);
+  res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
+  fs.createReadStream(resolved).pipe(res);
+}
+
+const server = http.createServer(async (req, res) => {
+  try {
+    res.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+    res.setHeader('Cache-Control','no-store');
+    const port = server.address().port;
+    const allowedOrigins = new Set([`http://${HOST}:${port}`, `http://localhost:${port}`]);
+    const reqHostOrigin = req.headers.host ? `http://${req.headers.host}` : '';
+    if (!allowedOrigins.has(reqHostOrigin) ||
+        (req.headers.origin && !allowedOrigins.has(req.headers.origin)) ||
+        (req.method !== 'GET' && req.method !== 'HEAD' &&
+          (!allowedOrigins.has(req.headers.origin) || req.headers['content-type']?.split(';')[0] !== 'application/json'))) {
+      return sendJson(res, 403, { error: '请从本机工作台打开' });
+    }
+    const url = new URL(req.url, reqHostOrigin);
+    const pathname = url.pathname;
+
+    if (pathname === '/api/config' && req.method === 'GET') {
+      return sendJson(res, 200, { config: loadState().config, identity: globalIdentity(), suggestions: suggestRoots() });
+    }
+    if ((pathname === '/api/preview' && req.method === 'POST') ||
+        (pathname === '/api/config' && req.method === 'PATCH')) {
+      let config;
+      try { config = normalize(await readJsonBody(req)); }
+      catch (e) { return sendJson(res,400,{error:e.message}); }
+      if (pathname === '/api/preview') {
+        const {items,repoCount,identities} = discover(config);
+        return sendJson(res,200,{repoCount,worktrees:items.filter(i=>i.kind==='worktree').length,identities});
+      }
+      const state = loadState();
+      const scan = scanWorkspace(config);
+      state.config = config;
+      saveState(state);
+      cachedScan = scan;
+      return sendJson(res,200,{ok:true});
+    }
+    if (pathname==='/' || pathname==='/index.html' || pathname.startsWith('/api/')) {
+      if (!loadState().config.roots.length) {
+        if (pathname.startsWith('/api/')) return sendJson(res,409,{error:'请先配置工作区'});
+        res.writeHead(302,{Location:'/setup.html'});
+        return res.end();
+      }
+    }
+    if (pathname === '/api/report-summary' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      if (!loadState().config.ai) return sendJson(res,403,{error:'请先在工作区设置开启 AI 总结'});
+      const { board } = getScan(false, false);
+      return sendJson(res, 200, await summaryRequest(board, body));
+    }
+
+    if (pathname === '/api/board' && ['GET','POST'].includes(req.method)) {
+      const force = url.searchParams.get('refresh') === '1';
+      const doFetch = req.method==='POST' && url.searchParams.get('fetch') === '1';
+      let fetchedRepos = [];
+      if (doFetch) {
+        const { board: currentBoard } = getScan(false);
+        fetchedRepos = fetchActiveRepos(currentBoard.rootDir, currentBoard.tasks);
+      }
+      const { board } = getScan(force || doFetch);
+      return sendJson(res, 200, {
+        ...board,
+        fetchedRepos,
+        dataDir: getDataDir(),
+        snapshotPath: getSnapshotPath(),
+      });
+    }
+
+    if (pathname === '/api/tasks' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const title = String(body.title || '').trim();
+      if (!title) return sendJson(res, 400, { error: '标题不能为空' });
+
+      const state = loadState();
+      const now = new Date().toISOString();
+      const task = {
+        id: `manual:${Date.now()}`,
+        title,
+        status: body.status || 'in_progress',
+        category: body.category || 'other',
+        nextStep: String(body.nextStep || '').trim(),
+        blocker: String(body.blocker || '').trim(),
+        createdAt: now,
+        updatedAt: now,
+      };
+      state.manualTasks.unshift(task);
+      saveState(state);
+      const { board } = getScan(false);
+      return sendJson(res, 201, { task, board });
+    }
+
+    if (pathname.startsWith('/api/tasks/') && req.method === 'PATCH') {
+      const taskId = decodeURIComponent(pathname.slice('/api/tasks/'.length));
+      const body = await readJsonBody(req);
+      const state = loadState();
+      const now = new Date().toISOString();
+
+      const previous = taskId.startsWith('manual:')
+        ? state.manualTasks.find((t) => t.id === taskId)
+        : state.overrides[taskId];
+      const before = { ...previous };
+
+      if (taskId.startsWith('manual:')) {
+        const target = state.manualTasks.find((t) => t.id === taskId);
+        if (!target) return sendJson(res, 404, { error: '任务不存在' });
+        if (body.title !== undefined) target.title = String(body.title).trim() || target.title;
+        if (body.status !== undefined) target.status = body.status;
+        if (body.groupLabel !== undefined) target.groupLabel = String(body.groupLabel ?? '').trim().slice(0,60);
+        if (body.category !== undefined) target.category = body.category;
+        if (body.nextStep !== undefined) target.nextStep = String(body.nextStep);
+        if (body.blocker !== undefined) target.blocker = String(body.blocker);
+        target.updatedAt = now;
+      } else {
+        const prev = state.overrides[taskId] || {};
+        state.overrides[taskId] = {
+          ...prev,
+          ...(body.groupLabel !== undefined ? {groupLabel:String(body.groupLabel ?? '').trim().slice(0,60)} : {}),
+          ...(body.title !== undefined ? { title: String(body.title).trim() } : {}),
+          ...(body.status !== undefined ? { status: body.status } : {}),
+          ...(body.category !== undefined ? { category: body.category } : {}),
+          ...(body.nextStep !== undefined ? { nextStep: String(body.nextStep) } : {}),
+          ...(body.blocker !== undefined ? { blocker: String(body.blocker) } : {}),
+          updatedAt: now,
+        };
+      }
+
+      const after = taskId.startsWith('manual:') ? previous : state.overrides[taskId];
+      const changes = {};
+      for (const key of ['status', 'nextStep', 'blocker', 'title', 'category']) {
+        if (body[key] !== undefined && before[key] !== after[key]) changes[key] = after[key];
+      }
+      if (Object.keys(changes).length) {
+        // Preserve the last known edit for tasks that predate the activity log.
+        if (before.updatedAt && before.updatedAt !== before.createdAt &&
+            !state.dailyLogs.some((e) => e.taskId === taskId && e.changes)) {
+          state.dailyLogs.push({ taskId, createdAt: before.updatedAt, changes: {} });
+        }
+        state.dailyLogs.push({ taskId, createdAt: now, changes });
+      }
+      saveState(state);
+      const { board } = getScan(false);
+      return sendJson(res, 200, { ok: true, board });
+    }
+
+    if (pathname.startsWith('/api/tasks/') && req.method === 'DELETE') {
+      const taskId = decodeURIComponent(pathname.slice('/api/tasks/'.length));
+      const state = loadState();
+      if (taskId.startsWith('manual:')) {
+        state.manualTasks = state.manualTasks.filter((t) => t.id !== taskId);
+        delete state.notes[taskId];
+        state.dailyLogs = state.dailyLogs.filter((e) => e.taskId !== taskId);
+      } else {
+        state.overrides[taskId] = {
+          ...(state.overrides[taskId] || {}),
+          status: 'archived',
+          updatedAt: new Date().toISOString(),
+        };
+      }
+      saveState(state);
+      const { board } = getScan(false);
+      return sendJson(res, 200, { ok: true, board });
+    }
+
+    if (pathname === '/api/notes' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const taskId = String(body.taskId || '');
+      const text = String(body.text || '').trim();
+      if (!taskId || !text) return sendJson(res, 400, { error: '参数不完整' });
+
+      const state = loadState();
+      if (!state.notes[taskId]) state.notes[taskId] = [];
+      const note = {
+        id: `n_${Date.now()}`,
+        text,
+        createdAt: new Date().toISOString(),
+      };
+      state.notes[taskId].unshift(note);
+      saveState(state);
+      const { board } = getScan(false);
+      return sendJson(res, 201, { note, board });
+    }
+
+    if (pathname === '/api/open-path' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const targetPath = String(body.path || '');
+      const allowed = getScan(false,false).board.tasks.some(t=>t.requirement?.path===targetPath || t.worktrees.some(w=>w.path===targetPath));
+      if (!allowed || !targetPath || !fs.existsSync(targetPath)) {
+        return sendJson(res, 400, { error: '路径不存在' });
+      }
+      openLocal(targetPath);
+      return sendJson(res, 200, { ok: true });
+    }
+
+    serveStatic(req, res, pathname);
+  } catch (err) {
+    sendJson(res, 500, { error: err.message || 'Internal Server Error' });
+  }
+});
+
+export function start(port, openBrowser, openSetup = false) {
+  server.on('error', error => {
+    console.error(error.code === 'EADDRINUSE' ? '端口已占用，请检查已运行的工作台或使用 --port 指定其他端口。' : error.message);
+    process.exitCode = 1;
+  });
+  server.listen(port, HOST, () => {
+    const baseUrl = 'http://' + HOST + ':' + server.address().port + '/';
+    const targetUrl = openSetup ? baseUrl + 'setup.html' : baseUrl;
+    console.log('WorkPulse · ' + baseUrl + '  (Ctrl+C 停止)');
+    if (openBrowser) openLocal(targetUrl);
+  });
+  return server;
+}
