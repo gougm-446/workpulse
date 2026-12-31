@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>WorkPulse · 工作区设置</title>
-<link rel="stylesheet" href="/setup.css">
+<link rel="stylesheet" href="/theme.css?v=1" />
+<link rel="stylesheet" href="/setup.css?v=12">
 </head>
 <body>
 <main>
@@ -17,7 +18,7 @@
   <form id="setup">
     <section id="source">
       <h2>你的代码放在哪里？</h2>
-      <p class="lead">直接打开文件夹选择项目目录（可多选），自动查找下方四层内的 Git 仓库，跳过隐藏文件夹和 node_modules。</p>
+      <p class="lead">直接打开文件夹选择项目目录（可多选），支持外层目录多层递归查找 Git 仓库与 Worktree（含隐藏 <code>.worktrees</code>），自动跳过 <code>node_modules</code> 与构建产物。</p>
 
       <div class="field">
         <div class="field-head">
@@ -35,7 +36,42 @@
         <div id="suggestions" class="chips" hidden></div>
       </div>
 
-      <label class="check"><input type="checkbox" id="linked"><span>包含仓库登记在所选目录以外的 Worktree</span></label>
+      <div class="scan-row">
+        <label class="check"><input type="checkbox" id="linked"><span>包含仓库登记在所选目录以外的 Worktree</span></label>
+        <label class="depth-field">
+          <span>目录扫描深度</span>
+          <select id="scanDepth">
+            <option value="4">4 层</option>
+            <option value="6" selected>6 层（默认）</option>
+            <option value="8">8 层（外层工作区）</option>
+            <option value="10">10 层（深层目录）</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="ai-card agent-source-card">
+        <div class="field-head">
+          <span class="field-title">Agent 对话任务卡片 <span class="badge-opt">可选</span></span>
+        </div>
+        <p class="ai-desc">勾选后可将本地 AI Agent 的近期对话自动识别为任务卡片；不具备远程 Git 仓库提交能力的对话会自动屏蔽提 MR 等代码提交操作。</p>
+        <div id="agentSourceList" class="agent-source-grid">
+          <label class="source-chip"><input type="checkbox" name="agentSource" value="codex"><span>Codex</span></label>
+          <label class="source-chip"><input type="checkbox" name="agentSource" value="antigravity"><span>Antigravity</span></label>
+          <label class="source-chip"><input type="checkbox" name="agentSource" value="joycode"><span>JoyCode</span></label>
+          <label class="source-chip"><input type="checkbox" name="agentSource" value="claude"><span>Claude Code</span></label>
+        </div>
+        <div class="agent-scope-row">
+          <label class="check"><input type="checkbox" id="agentScopeAll"><span>显示所有 Agent 对话（不限当前选中目录）</span></label>
+          <label class="depth-field">
+            <span>对话时间窗</span>
+            <select id="agentDays">
+              <option value="7">近 7 天</option>
+              <option value="14" selected>近 14 天</option>
+              <option value="30">近 30 天</option>
+            </select>
+          </label>
+        </div>
+      </div>
 
       <div class="info"><span class="info-label">Git 全局身份</span><b id="identity">正在读取…</b></div>
 
@@ -106,8 +142,11 @@
           </div>
           <p class="agent-hint" id="joyLoginHelp" hidden></p>
           <details id="agentDetails">
-            <summary>手动指定 CLI 路径</summary>
-            <input id="agentPath" type="text" aria-label="CLI 路径" spellcheck="false" autocomplete="off">
+            <summary>手动指定 CLI 路径或 Agent 文件夹目录</summary>
+            <div class="manual-row">
+              <input id="agentPath" type="text" aria-label="CLI 路径或目录" spellcheck="false" autocomplete="off">
+              <button type="button" id="pickAgentDir" class="btn-secondary">📁 选择目录</button>
+            </div>
             <p class="agent-hint" id="pathHelp"></p>
           </details>
         </div>

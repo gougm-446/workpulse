@@ -14,9 +14,20 @@ export const AI_AGENTS = [
 
 export const AI_AGENT_IDS = AI_AGENTS.map((a) => a.id);
 
+export const SESSION_AGENTS = [
+  { id: 'codex', label: 'Codex' },
+  { id: 'antigravity', label: 'Antigravity' },
+  { id: 'joycode', label: 'JoyCode' },
+  { id: 'claude', label: 'Claude Code' },
+];
+
+export const SESSION_AGENT_IDS = SESSION_AGENTS.map((a) => a.id);
+
 export const defaults = {
   roots: [], emails: [], main: '', test: 'test', release: 'release', prefix: '',
-  platform: 'auto', mrTemplate: '', linked: false, ai: false, aiAgent: 'joycode', agentPaths: {}
+  platform: 'auto', mrTemplate: '', linked: false, scanDepth: 6,
+  agentSources: [], agentScopeAll: false, agentDays: 14,
+  ai: false, aiAgent: 'joycode', agentPaths: {}
 };
 
 export function normalize(input) {
@@ -47,6 +58,13 @@ export function normalize(input) {
   }
   if (new Set([config.main, config.test, config.release]).size !== 3) throw Error('各环境分支不能同名');
   config.linked = input.linked === true;
+  const depthNum = Number.parseInt(input.scanDepth, 10);
+  config.scanDepth = Number.isFinite(depthNum) ? Math.min(10, Math.max(2, depthNum)) : defaults.scanDepth;
+  const rawSources = Array.isArray(input.agentSources) ? input.agentSources : [];
+  config.agentSources = [...new Set(rawSources.map((s) => String(s || '').trim()).filter((s) => SESSION_AGENT_IDS.includes(s)))];
+  config.agentScopeAll = input.agentScopeAll === true;
+  const daysNum = Number.parseInt(input.agentDays, 10);
+  config.agentDays = Number.isFinite(daysNum) ? Math.min(90, Math.max(1, daysNum)) : defaults.agentDays;
   config.ai = input.ai === true;
   config.aiAgent = AI_AGENT_IDS.includes(input.aiAgent) ? input.aiAgent : defaults.aiAgent;
   config.agentPaths = agentPaths(input.agentPaths);
@@ -84,14 +102,18 @@ function searchDirs() {
   if (prefix && path.isAbsolute(prefix)) dirs.push(process.platform==='win32' ? prefix : path.join(prefix,'bin'));
   dirs.push(path.dirname(process.execPath));
   for (const sub of ['.joycode/bin','.joycode/cli/bin','.local/bin','bin','.npm-global/bin','.npm/bin',
+    '.gemini/antigravity/bin','.claude/local','.claude/local/bin','.cursor/bin',
+    '.fnm/current/bin','Library/Application Support/fnm/aliases/default/bin',
+    '.yarn/bin','.config/yarn/global/node_modules/.bin',
     '.volta/bin','.bun/bin','.local/share/pnpm','Library/pnpm','.asdf/shims','.local/share/mise/shims']) {
     dirs.push(path.join(home,sub));
   }
   if (process.platform === 'win32') {
     dirs.push(path.join(process.env.APPDATA || path.join(home,'AppData','Roaming'),'npm'),
-      path.join(process.env.LOCALAPPDATA || path.join(home,'AppData','Local'),'pnpm'));
+      path.join(process.env.LOCALAPPDATA || path.join(home,'AppData','Local'),'pnpm'),
+      path.join(home,'scoop','shims'));
   } else {
-    dirs.push('/opt/homebrew/bin','/usr/local/bin');
+    dirs.push('/opt/homebrew/bin','/usr/local/bin','/Applications/Antigravity.app/Contents/Resources/app/bin');
     const versions = path.join(process.env.NVM_DIR || path.join(home,'.nvm'),'versions/node');
     try {
       for (const v of fs.readdirSync(versions).sort((a,b)=>b.localeCompare(a,'en',{numeric:true}))) {
@@ -102,16 +124,68 @@ function searchDirs() {
   return [...new Set(dirs)];
 }
 
+function isDirectory(p) {
+  try { return fs.statSync(p).isDirectory(); } catch { return false; }
+}
+
+function findBinInDir(rootDir, bins, exts, maxDepth = 3) {
+  const candidates = [];
+  const seen = new Set();
+  const pushFile = (f) => {
+    const norm = path.normalize(f);
+    if (!seen.has(norm)) {
+      seen.add(norm);
+      candidates.push(norm);
+    }
+  };
+  const checkDir = (dir) => {
+    for (const name of bins) {
+      for (const ext of exts) {
+        const f = path.join(dir, name + ext);
+        if (fs.lstatSync(f, { throwIfNoEntry: false })) pushFile(f);
+      }
+    }
+  };
+
+  // Priority subdirs first (fast path)
+  for (const sub of ['', 'bin', 'cli/bin', 'local', 'local/bin', 'node_modules/.bin', 'Contents/Resources/app/bin']) {
+    const dir = sub ? path.join(rootDir, sub) : rootDir;
+    if (isDirectory(dir)) checkDir(dir);
+  }
+
+  // Bounded recursive fallback for custom installations
+  const skip = new Set(['.git', 'node_modules', 'dist', 'build', 'target', 'coverage', '.cache']);
+  let visited = 0;
+  function walk(dir, depth) {
+    if (depth > maxDepth || visited >= 400) return;
+    visited += 1;
+    checkDir(dir);
+    let entries;
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      if (!e.isDirectory()) continue;
+      if (skip.has(e.name)) continue;
+      walk(path.join(dir, e.name), depth + 1);
+    }
+  }
+  walk(rootDir, 0);
+  return candidates;
+}
+
 export function agentPaths(input) {
   const paths = {};
   for (const {id,bins} of AI_AGENTS) {
     const value = String(input?.[id] || '').trim().replace(/^~(?=[/\\]|$)/,()=>os.homedir());
     if (!value) continue;
-    const name = path.basename(value).replace(/\.(exe|cmd)$/i,'').toLowerCase();
-    if (!path.isAbsolute(value) || !bins.includes(name) || /[\0\r\n]/.test(value)) {
-      throw Error('请输入 '+bins.join(' 或 ')+' 的完整文件路径，不要附带命令参数');
+    if (!path.isAbsolute(value) || /[\0\r\n]/.test(value)) {
+      throw Error('请输入 '+bins.join(' 或 ')+' 的完整文件路径或所在目录，不要附带命令参数');
     }
-    paths[id] = path.normalize(value);
+    const normalized = path.normalize(value);
+    const name = path.basename(normalized).replace(/\.(exe|cmd)$/i,'').toLowerCase();
+    if (!bins.includes(name) && !isDirectory(normalized)) {
+      throw Error('请输入 '+bins.join(' 或 ')+' 的完整文件路径，或已存在的文件夹目录');
+    }
+    paths[id] = normalized;
   }
   return paths;
 }
@@ -139,7 +213,10 @@ export function resolveAgent(meta, paths = {}, dirs) {
   const joy = id==='joycode';
   const info = joy ? {desktopInstalled:desktopInstalled(),managed:false} : {};
   const locations = dirs ?? searchDirs();
-  const candidates = custom ? [custom] : bins.flatMap(name=>locations.flatMap(dir=>exts.map(ext=>path.join(dir,name+ext))));
+  const customIsDir = Boolean(custom && isDirectory(custom));
+  const candidates = custom
+    ? (customIsDir ? findBinInDir(custom, bins, exts) : [custom])
+    : bins.flatMap(name=>locations.flatMap(dir=>exts.map(ext=>path.join(dir,name+ext))));
   if (joy && !custom && !dirs) candidates.unshift(managedJoyCode());
   let issue = '';
   for (const file of candidates) {
@@ -173,7 +250,12 @@ export function resolveAgent(meta, paths = {}, dirs) {
   if (!issue && !custom && info.desktopInstalled) {
     issue = '检测到 JoyCode 桌面应用，未找到支持 exec 的独立 CLI';
   }
-  return {id,label,available:false,path:'',...info,issue:issue || (custom ? '指定路径不存在或无法访问' : '未找到 '+label+' CLI')};
+  return {
+    id,label,available:false,path:'',...info,
+    issue:issue || (customIsDir
+      ? '在目录 '+custom+' 中未找到 '+bins.join(' 或 ')+' 可执行文件'
+      : custom ? '指定路径不存在或无法访问' : '未找到 '+label+' CLI')
+  };
 }
 
 export function detectAvailableAgents(paths = {}) {

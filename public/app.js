@@ -66,12 +66,62 @@ async function api(url, options = {}) {
 
 function renderBoardLoading() {
   $('boardContainer').classList.remove('list-mode');
+  $('filters').innerHTML = '';
+  $('focusSection').innerHTML = '';
+  $('statsBar').innerHTML = Array.from({ length: 4 }, () => `
+    <div class="stat-card skeleton-stat" aria-hidden="true">
+      <div class="sk-box sk-icon"></div>
+      <div class="sk-stat-lines">
+        <div class="sk-line sk-w-45"></div>
+        <div class="sk-line sk-h-lg sk-w-30"></div>
+      </div>
+    </div>
+  `).join('');
+
+  const skCard = (lines = 2) => `
+    <div class="skeleton-card" aria-hidden="true">
+      <div class="sk-row-between">
+        <div class="sk-line sk-h-md sk-w-70"></div>
+        <div class="sk-line sk-w-18"></div>
+      </div>
+      <div class="sk-tags">
+        <span class="sk-pill sk-w-24"></span>
+        <span class="sk-pill sk-w-20"></span>
+        <span class="sk-pill sk-w-18"></span>
+      </div>
+      <div class="sk-line sk-w-85"></div>
+      ${lines > 1 ? '<div class="sk-line sk-w-60"></div>' : ''}
+      <div class="sk-row-between sk-footer">
+        <div class="sk-tags">
+          <span class="sk-pill sk-w-22"></span>
+          <span class="sk-pill sk-w-22"></span>
+        </div>
+        <span class="sk-pill sk-w-16"></span>
+      </div>
+    </div>
+  `;
+
   $('boardContainer').innerHTML = `
-    <div class="board-loading" role="status" aria-live="polite">
-      <div class="board-spinner" aria-hidden="true"></div>
-      <h3>正在扫描本地仓库与 Worktree…</h3>
-      <p>仓库或 Worktree 较多时可能需要数秒。若需更换目录或调整规则，可随时取消扫描并进入工作区设置。</p>
-      <a href="/setup.html" class="btn btn-ghost" data-cancel-scan>取消扫描并配置工作区</a>
+    <div class="board-loading-banner" role="status" aria-live="polite">
+      <div class="board-loading-left">
+        <span class="board-spinner" aria-hidden="true"></span>
+        <div>
+          <strong>正在扫描本地仓库、Worktree 与 Agent 对话…</strong>
+          <span>目录或仓库较多时可能需要数秒，完成后将自动展示看板。</span>
+        </div>
+      </div>
+      <a href="/setup.html" class="btn btn-ghost btn-sm" data-cancel-scan>取消扫描并配置工作区</a>
+    </div>
+    <div class="board-columns skeleton-columns" aria-hidden="true">
+      ${[3, 2, 2].map((count) => `
+        <div class="column skeleton-column">
+          <div class="column-header">
+            <div class="sk-line sk-h-md sk-w-35"></div>
+            <div class="sk-pill sk-w-16"></div>
+          </div>
+          <div class="card-list">${Array.from({ length: count }, (_, i) => skCard(i === 0 ? 2 : 1)).join('')}</div>
+        </div>
+      `).join('')}
     </div>
   `;
 }
@@ -118,7 +168,8 @@ async function loadBoard(refresh = false, doFetch = false) {
   }
 }
 
-const filters = {repo:new Set(),risk:new Set(),group:new Set()};
+const filters = {repo:new Set(),risk:new Set(),group:new Set(),agent:new Set()};
+const chipSearch = {repo:'',group:''};
 const risks = {dirty:'有未提交改动',test:'test 未合',release:'release 未合',blocker:'有卡点'};
 const drafts = new Map();
 const savingNotes = new Set();
@@ -128,7 +179,9 @@ function unmerged(info) {
 }
 
 function matchesFilters(t) {
-  const {repo,risk,group}=filters;
+  const {repo,risk,group,agent}=filters;
+  // Agent filter only scopes standalone Agent conversation cards; worktree/git tasks stay unaffected.
+  if (agent.size && t.source==='agent' && !agent.has(t.agentLabel || t.agent)) return false;
   if (repo.size && !t.repos.some(r=>repo.has(r))) return false;
   if (group.size && !group.has(t.groupLabel)) return false;
   return !risk.size || [...risk].some(key=>{
@@ -142,41 +195,134 @@ function matchesFilters(t) {
 function renderFilters(tasks) {
   risks.test=boardData.config.test+' 未合';
   risks.release=boardData.config.release+' 未合';
-  function row(type,label,values) {
-    const names=[...new Set([...values,...filters[type]])];
-    if (!names.length) return '';
-    return `<div class="chip-row"><span>${icon(type==='repo'?'repo':type==='group'?'branch':'filter',14)}${label}</span>${names.map(value=>
-      `<button data-filter="${type}" value="${escapeHtml(value)}" aria-pressed="${filters[type].has(value)}">${escapeHtml(type==='risk'?risks[value]:value)}</button>`).join('')}</div>`;
+  const activeEl = document.activeElement;
+  const focusedType = activeEl?.dataset?.chipSearch || '';
+  const caretPos = focusedType ? activeEl.selectionStart : null;
+
+  function row(type, label, values, scrollable = false) {
+    const allNames = [...new Set([...values, ...filters[type]])];
+    if (!allNames.length) return '';
+    // Keep selected chips first for quick visibility
+    allNames.sort((a, b) => {
+      const sa = filters[type].has(a) ? 0 : 1;
+      const sb = filters[type].has(b) ? 0 : 1;
+      if (sa !== sb) return sa - sb;
+      return type === 'risk' ? 0 : a.localeCompare(b, 'zh-CN');
+    });
+    const showSearch = scrollable && allNames.length > 6;
+    const q = showSearch ? (chipSearch[type] || '').trim().toLowerCase() : '';
+    const visible = q
+      ? allNames.filter((v) => filters[type].has(v) || v.toLowerCase().includes(q))
+      : allNames;
+    const countBadge = scrollable && allNames.length > 6 ? `<em class="chip-count">${allNames.length}</em>` : '';
+    const searchHtml = showSearch
+      ? `<label class="chip-search-wrap">
+          <input type="search" class="chip-search" data-chip-search="${type}" value="${escapeHtml(chipSearch[type] || '')}" placeholder="搜${label}…" aria-label="搜索${label}" autocomplete="off">
+          ${chipSearch[type] ? `<button type="button" class="chip-search-clear" data-clear-chip-search="${type}" aria-label="清空">×</button>` : ''}
+        </label>`
+      : '';
+    const buttons = visible.length
+      ? visible.map((value) =>
+          `<button type="button" data-filter="${type}" value="${escapeHtml(value)}" aria-pressed="${filters[type].has(value)}">${escapeHtml(type === 'risk' ? risks[value] : value)}</button>`
+        ).join('')
+      : `<span class="chip-empty">无匹配${label}</span>`;
+    return `<div class="chip-row ${scrollable ? 'is-scroll' : ''}">
+      <span class="chip-label">${icon(type === 'repo' ? 'repo' : type === 'group' ? 'branch' : 'filter', 14)}${label}${countBadge}</span>
+      ${searchHtml}
+      ${scrollable ? `<div class="chip-track-shell">
+        <button type="button" class="chip-nav chip-nav-prev" data-scroll-chips="-1" aria-label="向左滚动${label}" title="向左滚动">‹</button>
+        <div class="chip-track">${buttons}</div>
+        <button type="button" class="chip-nav chip-nav-next" data-scroll-chips="1" aria-label="向右滚动${label}" title="向右滚动">›</button>
+      </div>` : `<div class="chip-track">${buttons}</div>`}
+    </div>`;
   }
-  const available=tasks.filter(t=>t.status!=='deleted' && (showStale || !['stale','archived'].includes(t.status)));
-  $('filters').innerHTML=row('repo','仓库',available.flatMap(t=>t.repos).sort())+
-    row('group','需求组',available.map(t=>t.groupLabel).filter(Boolean).sort())+
-    row('risk','关注',Object.keys(risks))+
-    (Object.values(filters).some(set=>set.size)?'<button data-clear-chips>重置筛选</button>':'');
+
+  const available = tasks.filter(t => t.status !== 'deleted' && (showStale || !['stale', 'archived'].includes(t.status)));
+  const agentNames = available.filter(t => t.source === 'agent').map(t => t.agentLabel || t.agent).filter(Boolean);
+  const repoRow = row('repo', '仓库', available.flatMap(t => t.repos), true);
+  const groupRow = row('group', '需求组', available.map(t => t.groupLabel).filter(Boolean), true);
+  const agentRow = row('agent', 'Agent 对话', agentNames, false);
+  const riskRow = row('risk', '关注', Object.keys(risks), false);
+  const hasActive = Object.values(filters).some(set => set.size);
+  const secondary = [agentRow, riskRow].filter(Boolean).join('');
+
+  $('filters').innerHTML =
+    repoRow +
+    groupRow +
+    (secondary || hasActive
+      ? `<div class="filter-secondary-row">${secondary}${hasActive ? '<button type="button" data-clear-chips>重置筛选</button>' : ''}</div>`
+      : '');
+
+  if (focusedType) {
+    const input = $('filters').querySelector(`input[data-chip-search="${focusedType}"]`);
+    if (input) {
+      input.focus();
+      if (caretPos != null) input.setSelectionRange(caretPos, caretPos);
+    }
+  }
 }
 
+$('filters').addEventListener('input', (e) => {
+  const input = e.target.closest('input[data-chip-search]');
+  if (!input) return;
+  chipSearch[input.dataset.chipSearch] = input.value;
+  renderFilters(boardData.tasks);
+});
+
+$('filters').addEventListener('wheel', (e) => {
+  const track = e.target.closest('.chip-row.is-scroll .chip-track');
+  if (!track || track.scrollWidth <= track.clientWidth) return;
+  if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+    e.preventDefault();
+    track.scrollLeft += e.deltaY;
+  }
+}, { passive: false });
+
 $('filters').onclick=e=>{
+  const nav = e.target.closest('button[data-scroll-chips]');
+  if (nav) {
+    const track = nav.closest('.chip-track-shell')?.querySelector('.chip-track');
+    if (track) track.scrollBy({ left: Number(nav.dataset.scrollChips) * 260, behavior: 'smooth' });
+    return;
+  }
+  const clearSearch = e.target.closest('button[data-clear-chip-search]');
+  if (clearSearch) {
+    chipSearch[clearSearch.dataset.clearChipSearch] = '';
+    renderFilters(boardData.tasks);
+    return;
+  }
   const button=e.target.closest('button');
   if (!button) return;
   const set=filters[button.dataset.filter];
   if (set) set.has(button.value)?set.delete(button.value):set.add(button.value);
-  else Object.values(filters).forEach(s=>s.clear());
+  else {
+    Object.values(filters).forEach(s=>s.clear());
+    chipSearch.repo = '';
+    chipSearch.group = '';
+  }
   renderAll();
 };
 
 function workOptions(task,kind) {
   const compare=['test','release'].includes(kind);
-  return task.worktrees.flatMap(w=>{
+  const opts = task.worktrees.flatMap(w=>{
     const label=w.repoName+' · '+w.branch;
-    const mrUrl=w.links?.mrCreateUrl || w.links?.mrListUrl || w.links?.repoUrl || '';
+    const canSubmit = w.canSubmitCode !== false && Boolean(w.links?.repoUrl);
+    const mrUrl = canSubmit ? (w.links?.mrCreateUrl || w.links?.mrListUrl || w.links?.repoUrl || '') : '';
     const copyBranch=branchLabel(w) ? w.branch : '';
     if (kind==='folder') return [{label,path:w.path}];
+    if (!canSubmit) return [];
     if (!compare) return mrUrl ? [{label,url:mrUrl,copyBranch}] : [];
     if (!unmerged(w.mergeStatus?.[kind]) || w.branch===kind || w.branch==='DETACHED') return [];
     const target=boardData.config[kind];
     return [{label:label+' → '+target,url:mrUrl,copyBranch,
       copy:w.repoName+' · '+w.branch+' → '+target}];
   });
+  if (kind==='folder' && !opts.length && task.agentCwd) {
+    const dirName = task.agentCwd.split(/[/\\]/).filter(Boolean).pop() || task.agentCwd;
+    opts.push({label: (task.agentLabel || 'Agent') + ' · ' + dirName, path: task.agentCwd});
+  }
+  return opts;
 }
 
 function workLink(option,label,cls,mark='') {
@@ -260,6 +406,9 @@ function filterTasks(tasks) {
       t.blocker,
       ...t.repos,
       ...t.worktrees.map((w) => w.branch),
+      t.agentLabel,
+      t.agentCwd,
+      ...(t.agentSessions || []).map((s) => s.title),
       t.requirement?.title || '',
     ]
       .join(' ')
@@ -324,7 +473,7 @@ $('statsBar').onclick=e=>{
   if (status==='focus' && focusFolded) target.querySelector('.fold-focus')?.click();
   const reduce=matchMedia('(prefers-reduced-motion:reduce)').matches;
   target.scrollIntoView({block:'start',behavior:reduce?'instant':'smooth'});
-  if (!reduce) target.animate([{boxShadow:'0 0 0 3px #44b69b'},{boxShadow:'0 0 0 3px transparent'}],{duration:1050});
+  if (!reduce) target.animate([{boxShadow:'0 0 0 3px var(--primary-border)'},{boxShadow:'0 0 0 3px transparent'}],{duration:1050});
 };
 
 function renderTrash(tasks) {
@@ -411,6 +560,7 @@ function renderMergePill(kind, info, task, main) {
 }
 
 function renderMergeBar(task) {
+  if (task.canSubmitCode === false) return '';
   const summary=task.mergeSummary;
   if (!summary) return '';
   const pills = [
@@ -467,7 +617,13 @@ function renderTaskBranches(task) {
   if (!byRepo.size && branchLabel({ branch: linked })) {
     byRepo.set('', new Map([[linked, '文档关联分支']]));
   }
-  if (!byRepo.size) return '<div class="branch-label">未关联开发分支</div>';
+  if (!byRepo.size) {
+    if (task.source === 'agent') {
+      const dirName = task.agentCwd ? task.agentCwd.split(/[/\\]/).filter(Boolean).pop() : '';
+      return `<div class="branch-label">${dirName ? '目录 · ' + escapeHtml(dirName) : 'Agent 对话 · 仅进度记录'}</div>`;
+    }
+    return '<div class="branch-label">未关联开发分支</div>';
+  }
 
   const rows = [];
   for (const [repo, branches] of byRepo) {
@@ -533,6 +689,14 @@ function renderTaskCardHtml(t, isFocus = false) {
       : '';
 
   const manualBadge = t.isManual ? `<span class="badge badge-manual">手动任务</span>` : '';
+  const agentBadge = t.source === 'agent'
+    ? `<span class="badge badge-agent">${escapeHtml(t.agentLabel || 'Agent')} 对话</span>`
+    : (t.agentSessions?.length
+      ? `<span class="badge badge-agent">${escapeHtml(t.agentSessions[0].agentLabel || 'Agent')} · ${t.agentSessions.length} 对话</span>`
+      : '');
+  const noRemoteBadge = t.source === 'agent' && t.canSubmitCode === false
+    ? `<span class="badge badge-env" title="未关联远程仓库，已自动屏蔽代码提交能力">仅对话</span>`
+    : '';
   const mergeBarHtml = renderMergeBar(t);
 
   const nextHtml = t.nextStep
@@ -563,7 +727,7 @@ function renderTaskCardHtml(t, isFocus = false) {
         <div class="card-time">${formatRelativeTime(t.lastActivityIso)}</div>
       </div>
       <div class="tag-row">
-        ${t.groupLabel ? '<span class="badge badge-pending">'+escapeHtml(t.groupLabel)+'</span>' : ''}${manualBadge}${repoBadges}${pendingBadge}${dirtyBadge}${unpushedBadge}
+        ${t.groupLabel ? '<span class="badge badge-pending">'+escapeHtml(t.groupLabel)+'</span>' : ''}${manualBadge}${agentBadge}${noRemoteBadge}${repoBadges}${pendingBadge}${dirtyBadge}${unpushedBadge}
         ${mergeBarHtml}
       </div>
       ${renderTaskBranches(t)}
@@ -626,6 +790,7 @@ function listRow(t) {
     <div class="list-task"><button class="card-title open-task">${escapeHtml(t.title)}</button>${renderTaskBranches(t)}</div>
     <div class="tag-row">
       ${t.groupLabel?'<span class="badge badge-pending">'+escapeHtml(t.groupLabel)+'</span>':''}
+      ${t.source==='agent'?`<span class="badge badge-agent">${escapeHtml(t.agentLabel||'Agent')} 对话</span>`:''}
       ${renderRepoBadges(t)}
       ${t.totalDirty?`<span class="badge badge-dirty">未提交 ${t.totalDirty}</span>`:''}
     </div>
@@ -690,9 +855,11 @@ function closeDrawer() {
 function renderDrawer(task) {
   $('drawerSourceBadge').textContent = task.isManual
     ? '手动创建任务'
-    : task.requirement
-      ? '需求文档 + Git'
-      : 'Git Worktree 自动识别';
+    : task.source === 'agent'
+      ? `${task.agentLabel || 'Agent'} 对话任务`
+      : task.requirement
+        ? '需求文档 + Git'
+        : 'Git Worktree 自动识别';
 
   $('drawerTitleInput').value = task.title;
   $('drawerGroup').value = task.groupLabel || '';
@@ -730,6 +897,41 @@ function renderDrawer(task) {
     reqSec.innerHTML = '';
   }
 
+  // Agent sessions section
+  const agentSec = $('drawerAgentSection');
+  if (agentSec) {
+    if (task.agentSessions?.length) {
+      agentSec.classList.remove('hidden');
+      agentSec.innerHTML = `
+        <h3>关联 Agent 对话（${task.agentSessions.length}）</h3>
+        ${task.canSubmitCode === false ? '<div class="muted-text" style="margin-bottom:8px">当前对话未关联远程仓库，已自动屏蔽提 MR 与远程合并能力。</div>' : ''}
+        ${task.agentSessions
+          .map(
+            (s) => `
+          <div class="wt-item">
+            <div class="wt-top">
+              <div class="tag-row">
+                <span class="badge badge-agent">${escapeHtml(s.agentLabel || s.agent || 'Agent')}</span>
+                ${s.branch ? `<span class="badge badge-env">${escapeHtml(s.branch)}</span>` : ''}
+                <span class="muted-text">${formatRelativeTime(s.lastActivityIso)}</span>
+              </div>
+              <div class="wt-actions">
+                ${s.cwd ? `<button class="btn btn-ghost btn-sm" data-open-path="${escapeHtml(s.cwd)}">打开目录</button>` : ''}
+              </div>
+            </div>
+            <div class="wt-branch">${escapeHtml(s.title)}</div>
+            ${s.cwd ? `<div class="wt-path" style="margin-top:4px">${escapeHtml(s.cwd)}</div>` : ''}
+          </div>
+        `
+          )
+          .join('')}
+      `;
+    } else {
+      agentSec.classList.add('hidden');
+      agentSec.innerHTML = '';
+    }
+  }
+
   // Worktrees section
   const wtSec = $('drawerWtSection');
   if (task.worktrees.length > 0) {
@@ -748,15 +950,15 @@ function renderDrawer(task) {
               ${w.unpushed ? `<span class="badge badge-unpushed">未推送 ${w.unpushed}</span>` : ''}
             </div>
             <div class="wt-actions">
-              ${(w.links?.mrCreateUrl || w.links?.mrListUrl || w.links?.repoUrl) && branchLabel(w) ? repoLink(w.links.mrCreateUrl || w.links.mrListUrl || w.links.repoUrl, `${w.repoName} · 新建合并请求`, '提MR', 'btn btn-primary btn-sm link-btn', '', w.branch) : ''}
-              ${w.links?.mrListUrl ? repoLink(w.links.mrListUrl, `${w.repoName} · MR`, '合并请求', 'btn btn-ghost btn-sm link-btn') : ''}
+              ${w.canSubmitCode !== false && (w.links?.mrCreateUrl || w.links?.mrListUrl || w.links?.repoUrl) && branchLabel(w) ? repoLink(w.links.mrCreateUrl || w.links.mrListUrl || w.links.repoUrl, `${w.repoName} · 新建合并请求`, '提MR', 'btn btn-primary btn-sm link-btn', '', w.branch) : ''}
+              ${w.canSubmitCode !== false && w.links?.mrListUrl ? repoLink(w.links.mrListUrl, `${w.repoName} · MR`, '合并请求', 'btn btn-ghost btn-sm link-btn') : ''}
               ${branchLabel(w) ? `<button class="btn btn-ghost btn-sm" data-copy-text="${escapeHtml(w.branch)}">复制分支</button>` : ''}
               <button class="btn btn-ghost btn-sm" data-open-path="${escapeHtml(w.path)}">打开目录</button>
             </div>
           </div>
           <div class="wt-branch">${branchLabel(w) ? escapeHtml(w.branch) : '未检出分支'}</div>
           ${
-            w.mergeStatus
+            w.canSubmitCode !== false && w.mergeStatus
               ? `<div class="merge-bar" style="margin-top:6px">
                   ${renderMergePill('test', w.mergeStatus.test)}
                   ${renderMergePill('release', w.mergeStatus.release)}

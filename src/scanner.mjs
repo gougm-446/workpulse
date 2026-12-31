@@ -1,4 +1,5 @@
 import { defaults } from './config.mjs';
+import { scanAgentSessions } from './agent-sessions.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -294,11 +295,14 @@ function inspectGitDir(dir, repoName, kind, config) {
   const activity = branchActivity(dir,branch,repoName,envRole,config);
   const commits = activity.slice(0,8);
   const lastCommitMs = commits[0]?.date ? Date.parse(commits[0].date) : 0;
-  const dirMtimeMs = safeStatMtime(dir);
-  const lastActivityMs = Math.max(lastCommitMs, dirtyFiles.length > 0 ? dirMtimeMs : 0);
-  const mergeStatus = inspectMergeStatus(dir, envRole,config);
+  const dirMtimeMs = Math.max(safeStatMtime(dir), safeStatMtime(path.join(dir, '.git')));
+  const isFreshDevBranch = !lastCommitMs && !['main', 'test', 'release'].includes(envRole);
+  const lastActivityMs = Math.max(lastCommitMs, dirtyFiles.length > 0 || isFreshDevBranch ? dirMtimeMs : 0);
   const remoteWebUrl = parseRemoteWebUrl(git(dir, ['remote', 'get-url', 'origin']));
-  const links = buildRepoLinks(remoteWebUrl, branch, envRole,config);
+  const hasRemote = Boolean(remoteWebUrl);
+  const mergeStatus = hasRemote ? inspectMergeStatus(dir, envRole, config) : null;
+  const links = buildRepoLinks(remoteWebUrl, branch, envRole, config);
+  const canSubmitCode = Boolean(hasRemote && branch && branch !== 'DETACHED');
 
   return {
     path: dir,
@@ -311,6 +315,8 @@ function inspectGitDir(dir, repoName, kind, config) {
     dirtyPreview: dirtyFiles.slice(0, 8),
     hasUpstream,
     unpushed,
+    hasRemote,
+    canSubmitCode,
     commits,
     exclusiveCommits: commits,
     localCommits: activity,
@@ -403,12 +409,30 @@ function scanRequirements(rootDir) {
   return items;
 }
 
-function findGitDirs(baseDir, maxDepth = 3) {
+const SKIP_DIRS = new Set([
+  'node_modules', 'dist', 'build', 'target', 'out', 'coverage', 'vendor', 'Pods',
+  '__pycache__', 'venv', '.venv', '.next', '.nuxt', '.gradle', '.idea', '.vscode',
+  '.cache', '.npm', '.pnpm-store', 'Library', 'Applications', 'maven-repo', '_photo',
+  'androidSdk', 'ndk', 'cmake',
+]);
+
+const ALLOWED_HIDDEN_WORKTREE_DIRS = new Set([
+  '.worktrees', '.git-worktrees', '.worktree',
+]);
+
+const NESTED_REPO_CONTAINERS = new Set([
+  'worktrees', '.worktrees', '.git-worktrees', '.worktree', 'submodules',
+]);
+
+function findGitDirs(baseDir, maxDepth = 6) {
   const results = [];
   if (!fs.existsSync(baseDir)) return results;
+  let visited = 0;
+  const MAX_DIRS = 8000;
 
   function walk(dir, depth) {
-    if (depth > maxDepth) return;
+    if (depth > maxDepth || visited >= MAX_DIRS) return;
+    visited += 1;
     let entries;
     try {
       entries = fs.readdirSync(dir, { withFileTypes: true });
@@ -418,11 +442,22 @@ function findGitDirs(baseDir, maxDepth = 3) {
     const hasGit = entries.some((e) => e.name === '.git');
     if (hasGit) {
       results.push(dir);
-      return;
+      // If a non-root directory is already a git repo, only descend into explicit nested worktree/submodule containers.
+      // If the selected workspace root itself has a .git folder (e.g. a meta workspace), keep walking its subdirectories.
+      if (depth > 0) {
+        for (const e of entries) {
+          if (!e.isDirectory()) continue;
+          if (NESTED_REPO_CONTAINERS.has(e.name)) {
+            walk(path.join(dir, e.name), depth + 1);
+          }
+        }
+        return;
+      }
     }
     for (const e of entries) {
       if (!e.isDirectory()) continue;
-      if (e.name === 'node_modules' || e.name.startsWith('.')) continue;
+      if (SKIP_DIRS.has(e.name)) continue;
+      if (e.name.startsWith('.') && !ALLOWED_HIDDEN_WORKTREE_DIRS.has(e.name)) continue;
       walk(path.join(dir, e.name), depth + 1);
     }
   }
@@ -480,14 +515,18 @@ function isNoiseCommit(subject = '') {
   );
 }
 
-function pickReadableTitle(topicKey, worktrees, reqItem) {
+function pickReadableTitle(topicKey, worktrees, reqItem, agentSessions = []) {
   // 1. Requirement doc title (highest priority)
   if (reqItem?.title) {
     const cleaned = cleanDocTitle(reqItem.title);
     if (cleaned) return cleaned;
   }
 
-  // 2. Chinese requirement name embedded in branch name
+  // 2. Latest linked Agent conversation title/content
+  const latestSessionTitle = agentSessions?.[0]?.title?.trim();
+  if (latestSessionTitle) return latestSessionTitle;
+
+  // 3. Chinese requirement name embedded in branch name
   const cnBranch = extractChineseFromBranch(worktrees);
   if (cnBranch) return cnBranch;
 
@@ -539,6 +578,7 @@ function inferAutoStatus(task, nowMs) {
 }
 
 function inferCategory(task) {
+  if (task.source === 'agent') return 'agent';
   if (task.requirement) return 'requirement';
   const branches = task.worktrees.map((w) => w.branch.toLowerCase());
   if (branches.some((b) => b.startsWith('fix/') || b.startsWith('fix_'))) return 'bugfix';
@@ -548,7 +588,8 @@ function inferCategory(task) {
 }
 
 export function discover(config) {
-  const paths = new Set(config.roots.flatMap(root=>findGitDirs(root,4)));
+  const depth = Number.isFinite(config.scanDepth) ? config.scanDepth : defaults.scanDepth;
+  const paths = new Set(config.roots.flatMap(root=>findGitDirs(root, depth)));
   const repos = new Set();
   const items = [];
   const identities = new Set();
@@ -575,13 +616,39 @@ export function discover(config) {
   return {items, repoCount:repos.size, identities:[...identities]};
 }
 
-export function scanWorkspace(config) {
-  const nowMs = Date.now();
+function safeRealpath(p) {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return p ? path.resolve(p) : '';
+  }
+}
+
+function isSameOrChildPath(child, parent) {
+  if (!child || !parent) return false;
+  const c = safeRealpath(child);
+  const p = safeRealpath(parent);
+  return c === p || c.startsWith(p + path.sep);
+}
+
+function findEnclosingGitDir(dir) {
+  if (!dir || !fs.existsSync(dir)) return '';
+  const top = git(dir, ['rev-parse', '--show-toplevel']);
+  return top ? safeRealpath(top) : '';
+}
+
+export function scanWorkspace(config, opts = {}) {
+  const nowMs = opts.nowMs || Date.now();
   const rootDir = config.roots.join(' · ');
   const requirements = config.roots.flatMap(scanRequirements);
   const groups = new Map();
-  for (const {dir,repoName,kind} of discover(config).items) {
+  const discovered = discover(config);
+  const knownPaths = discovered.items.map((i) => i.dir);
+  const inspectedByPath = new Map();
+
+  for (const {dir,repoName,kind} of discovered.items) {
     const item = inspectGitDir(dir,repoName,kind,config);
+    inspectedByPath.set(safeRealpath(dir), item);
     if (!item.dirtyCount && !item.localCommits.length && ['main','test','release'].includes(item.envRole)) continue;
     const key = extractTopicKey(repoName, item.branch, path.basename(dir), {...config,main:item.main});
     const taskId = `git:${key}`;
@@ -591,6 +658,7 @@ export function scanWorkspace(config) {
         topicKey: key,
         source: 'git',
         worktrees: [],
+        agentSessions: [],
         requirement: null,
         lastActivityMs: 0,
       });
@@ -632,8 +700,123 @@ export function scanWorkspace(config) {
         topicKey: req.slug,
         source: 'requirement',
         worktrees: [],
+        agentSessions: [],
         requirement: req,
         lastActivityMs: req.lastActivityMs,
+      });
+    }
+  }
+
+  // Scan selected AI agent conversations and attach to matching git tasks or create standalone agent cards
+  const rootReals = new Set(config.roots.map((r) => safeRealpath(r)));
+  const genericBranches = new Set(['DETACHED', 'HEAD', 'main', 'master', 'test', 'release', 'develop', 'dev', 'trunk', config.test, config.release]);
+  const knownBranches = new Map();
+  for (const g of groups.values()) {
+    if (g.source !== 'git') continue;
+    for (const w of g.worktrees) {
+      if (w.branch && w.branch.length >= 6 && !genericBranches.has(w.branch) && w.branch !== w.main) {
+        knownBranches.set(w.branch, w.path);
+      }
+    }
+  }
+  const agentSessions = scanAgentSessions(config, { ...opts, nowMs, knownPaths, knownBranches });
+  for (const session of agentSessions) {
+    const mutatedPaths = Array.isArray(session.mutatedPaths) ? session.mutatedPaths : [];
+    const hasCodeMutation = session.hasCodeMutation === true && mutatedPaths.length > 0;
+
+    // Resolve touched worktrees (most recent first), keeping AT MOST ONE latest dev branch per repoName!
+    const byRepo = new Map();
+    if (hasCodeMutation) {
+      for (const p of mutatedPaths) {
+        const realP = safeRealpath(p);
+        let inspected = inspectedByPath.get(realP);
+        if (!inspected) {
+          const gitTop = findEnclosingGitDir(p);
+          if (gitTop) {
+            inspected = inspectedByPath.get(gitTop);
+            if (!inspected) {
+              const common = git(gitTop, ['rev-parse', '--git-common-dir']);
+              const base = common ? safeRealpath(path.resolve(gitTop, common)) : gitTop;
+              const kind = fs.existsSync(path.join(gitTop, '.git')) && fs.statSync(path.join(gitTop, '.git')).isFile() ? 'worktree' : 'repo';
+              const repoName = path.basename(base) === '.git' ? path.basename(path.dirname(base)) : path.basename(gitTop);
+              inspected = inspectGitDir(gitTop, repoName, kind, config);
+              inspectedByPath.set(gitTop, inspected);
+            }
+          }
+        }
+        if (!inspected || !inspected.hasRemote) continue;
+        if (rootReals.has(safeRealpath(inspected.path)) && genericBranches.has(inspected.branch)) continue;
+        if (genericBranches.has(inspected.branch) && !inspected.dirtyCount && !inspected.localCommits.length) continue;
+
+        const existing = byRepo.get(inspected.repoName);
+        if (!existing) {
+          // Since mutatedPaths is already sorted newest-first, the first dev branch seen for a repo is the latest!
+          byRepo.set(inspected.repoName, inspected);
+        } else {
+          // Only replace if the first seen was a temporary test/release merge branch and we now see the actual dev branch
+          const existingIsMergeEnv = ['test', 'release', 'main'].includes(existing.envRole);
+          const currentIsDev = !['test', 'release', 'main'].includes(inspected.envRole);
+          if (existingIsMergeEnv && currentIsDev) {
+            byRepo.set(inspected.repoName, inspected);
+          }
+        }
+      }
+    }
+
+    const worktrees = [...byRepo.values()];
+    let matchedGroup = null;
+
+    // Only merge into an existing single-repo Git task when this conversation genuinely mutated that single repo/worktree
+    if (worktrees.length === 1) {
+      const targetWt = worktrees[0];
+      for (const g of groups.values()) {
+        if (g.source !== 'git') continue;
+        if (g.worktrees.some((w) => safeRealpath(w.path) === safeRealpath(targetWt.path))) {
+          matchedGroup = g;
+          break;
+        }
+      }
+    }
+
+    if (matchedGroup) {
+      matchedGroup.agentSessions.push({
+        id: session.id,
+        agent: session.agent,
+        agentLabel: session.agentLabel,
+        title: session.title,
+        cwd: session.cwd,
+        branch: worktrees[0]?.branch || session.branch,
+        sessionPath: session.sessionPath,
+        lastActivityMs: session.lastActivityMs,
+        lastActivityIso: session.lastActivityIso,
+      });
+      if (session.lastActivityMs > matchedGroup.lastActivityMs) {
+        matchedGroup.lastActivityMs = session.lastActivityMs;
+      }
+    } else {
+      const taskId = `agent:${session.agent}:${session.id}`;
+      groups.set(taskId, {
+        id: taskId,
+        topicKey: session.id,
+        source: 'agent',
+        agent: session.agent,
+        agentLabel: session.agentLabel,
+        // Pure conversation without code changes should not expose an unrelated repo directory
+        agentCwd: worktrees.length ? (worktrees[0].path || session.cwd || '') : '',
+        agentSessions: [{
+          id: session.id,
+          agent: session.agent,
+          agentLabel: session.agentLabel,
+          title: session.title,
+          cwd: worktrees.length ? (worktrees[0].path || session.cwd || '') : '',
+          branch: worktrees[0]?.branch || '',
+          sessionPath: session.sessionPath,
+          lastActivityMs: session.lastActivityMs,
+          lastActivityIso: session.lastActivityIso,
+        }],
+        worktrees,
+        requirement: null,
+        lastActivityMs: session.lastActivityMs,
       });
     }
   }
@@ -647,9 +830,12 @@ export function scanWorkspace(config) {
     const repos = [...new Set(g.worktrees.map((w) => w.repoName))];
     const totalDirty = g.worktrees.reduce((sum, w) => sum + w.dirtyCount, 0);
     const totalUnpushed = g.worktrees.reduce((sum, w) => sum + w.unpushed, 0);
-    const autoTitle = pickReadableTitle(g.topicKey, g.worktrees, g.requirement);
+    const autoTitle = g.source === 'agent'
+      ? (g.agentSessions?.[0]?.title || g.topicKey)
+      : pickReadableTitle(g.topicKey, g.worktrees, g.requirement, g.agentSessions);
     const autoStatus = inferAutoStatus(g, nowMs);
     const autoCategory = inferCategory(g);
+    const canSubmitCode = g.worktrees.some((w) => Boolean(w.canSubmitCode));
 
     const taskCommits = [];
     const seenHash = new Set();
@@ -669,7 +855,7 @@ export function scanWorkspace(config) {
     }
     taskCommits.sort((a, b) => Date.parse(b.date) - Date.parse(a.date));
 
-    const mergeSummary = g.worktrees.length
+    const mergeSummary = canSubmitCode && g.worktrees.length
       ? {
           test: summarizeEnvMerge(g.worktrees, 'test'),
           release: summarizeEnvMerge(g.worktrees, 'release'),
@@ -688,6 +874,11 @@ export function scanWorkspace(config) {
       id: g.id,
       topicKey: g.topicKey,
       source: g.source,
+      agent: g.agent || null,
+      agentLabel: g.agentLabel || '',
+      agentCwd: g.agentCwd || '',
+      agentSessions: g.agentSessions || [],
+      canSubmitCode,
       autoTitle,
       autoStatus,
       autoCategory,
@@ -710,6 +901,8 @@ export function scanWorkspace(config) {
         dirtyPreview: w.dirtyPreview,
         hasUpstream: w.hasUpstream,
         unpushed: w.unpushed,
+        hasRemote: w.hasRemote,
+        canSubmitCode: w.canSubmitCode,
         mergeStatus: w.mergeStatus,
         links: w.links,
         lastCommitDate: w.lastCommitDate,

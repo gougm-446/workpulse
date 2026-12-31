@@ -33,6 +33,28 @@ function requirementHtml(item, i, esc) {
   </article>`;
 }
 
+function structuredReportHtml(structured, esc) {
+  if (!structured) return '';
+  const renderList = (arr, emptyText = '无') =>
+    arr?.length
+      ? `<ul>${arr.map((line) => `<li>${esc(line)}</li>`).join('')}</ul>`
+      : `<p class="structured-empty">${esc(emptyText)}</p>`;
+  return `<section class="structured-report">
+    <div class="structured-block">
+      <h3>${esc(structured.progressTitle)}</h3>
+      ${renderList(structured.progressLines)}
+    </div>
+    <div class="structured-block is-risk">
+      <h3>风险点</h3>
+      ${renderList(structured.risks, '无')}
+    </div>
+    <div class="structured-block">
+      <h3>${esc(structured.planTitle)}</h3>
+      ${renderList(structured.nextPlans)}
+    </div>
+  </section>`;
+}
+
 function reportHtml(report, summary, esc) {
   const open = report.groups.filter(g=>g.open).length;
   const done = report.groups.filter(g=>g.status === '已收尾').length;
@@ -50,6 +72,7 @@ function reportHtml(report, summary, esc) {
     </div>
     ${summary.overview ? `<p>${esc(summary.overview)}</p>` : ''}
   </section>
+  ${structuredReportHtml(summary.structured, esc)}
   ${details || '<div class="no-progress">'+empty+'</div>'}
   ${adjustments ? `<details class="edit-list"><summary>状态调整 · ${report.adjustments.length} 项</summary>${adjustments}</details>` : ''}
   ${edits ? `<details class="edit-list"><summary>仅记录了更新时间 · ${report.edits.length} 项</summary>${edits}</details>` : ''}

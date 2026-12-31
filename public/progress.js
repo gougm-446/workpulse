@@ -182,6 +182,12 @@ function localWork(group) {
   return topics.slice(0,2).join('；') + (topics.length > 2 ? ' 等' : '');
 }
 
+const SECTION_TITLES = {
+  day: { progress: '今日进展', plan: '明日计划' },
+  week: { progress: '本周进展', plan: '下周计划' },
+  month: { progress: '本月进展', plan: '下月计划' },
+};
+
 export function present(report, ai) {
   const items = report.groups.map((g,index) => {
     const entry = ai?.items.find(item => item.index === index);
@@ -200,21 +206,49 @@ export function present(report, ai) {
     group.tasks.some(t=>t.status==='focus') ? 1 : group.open ? 2 : 3;
   items.sort((a,b)=>priority(a)-priority(b));
   const overview = ai?.overview || '';
-  const lines = ['## 工作'+periods[report.unit][2]+' · '+report.range];
-  if (overview) lines.push('',overview);
-  for (const item of items) {
-    lines.push('', '### '+item.title, '- 本期工作　'+item.work,
-      '- 当前进展　'+[item.status,item.stage].filter(Boolean).join(' · '), '- 待处理　'+item.todo);
+  const hasStructured = Boolean(ai?.progressLines?.length || ai?.risks?.length || ai?.nextPlans?.length);
+  const titles = SECTION_TITLES[report.unit] || SECTION_TITLES.week;
+  const structured = hasStructured ? {
+    progressTitle: titles.progress,
+    planTitle: titles.plan,
+    progressLines: ai.progressLines || [],
+    risks: ai.risks?.length ? ai.risks : ['无'],
+    nextPlans: ai.nextPlans || [],
+  } : null;
+
+  const lines = [];
+  if (structured) {
+    lines.push(`## ${structured.progressTitle}`);
+    if (structured.progressLines.length) {
+      lines.push(...structured.progressLines.map(l => `- ${l}`));
+    } else {
+      lines.push('- 无');
+    }
+    lines.push('', '## 风险点');
+    lines.push(...structured.risks.map(l => (l === '无' ? '无' : `- ${l}`)));
+    lines.push('', `## ${structured.planTitle}`);
+    if (structured.nextPlans.length) {
+      lines.push(...structured.nextPlans.map(l => `- ${l}`));
+    } else {
+      lines.push('- 无');
+    }
+  } else {
+    lines.push('## 工作'+periods[report.unit][2]+' · '+report.range);
+    if (overview) lines.push('',overview);
+    for (const item of items) {
+      lines.push('', '### '+item.title, '- 本期工作　'+item.work,
+        '- 当前进展　'+[item.status,item.stage].filter(Boolean).join(' · '), '- 待处理　'+item.todo);
+    }
+    if (report.attention.length) {
+      lines.push('', '### 其他当前关注（不计入本期成果）',
+        ...report.attention.map(t => '- '+t.title+'　'+outstanding(t)));
+    }
+    if (!items.length && report.adjustments.length) {
+      lines.push('', '### 状态调整', ...report.adjustments.map(g => '- '+g.title+'　'+g.events.find(e=>e.statusOnly).text));
+    }
+    if (!items.length && !report.attention.length && report.edits.length) {
+      lines.push('', '### 仅有更新时间，具体内容未记录', ...report.edits.map(g => '- '+g.title+'（当前 · '+g.status+'）'));
+    }
   }
-  if (report.attention.length) {
-    lines.push('', '### 其他当前关注（不计入本期成果）',
-      ...report.attention.map(t => '- '+t.title+'　'+outstanding(t)));
-  }
-  if (!items.length && report.adjustments.length) {
-    lines.push('', '### 状态调整', ...report.adjustments.map(g => '- '+g.title+'　'+g.events.find(e=>e.statusOnly).text));
-  }
-  if (!items.length && !report.attention.length && report.edits.length) {
-    lines.push('', '### 仅有更新时间，具体内容未记录', ...report.edits.map(g => '- '+g.title+'（当前 · '+g.status+'）'));
-  }
-  return {items,overview,markdown:lines.join('\n')};
+  return {items,overview,structured,markdown:lines.join('\n')};
 }

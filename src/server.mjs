@@ -6,7 +6,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
-import { agentPaths, AI_AGENTS, resolveAgent, normalize, globalIdentity, suggestRoots, detectAvailableAgents } from './config.mjs';
+import { agentPaths, AI_AGENTS, SESSION_AGENTS, resolveAgent, normalize, globalIdentity, suggestRoots, detectAvailableAgents } from './config.mjs';
+import { scanAgentSessions } from './agent-sessions.mjs';
 import { fetchActiveRepos } from './scanner.mjs';
 import {
   loadState,
@@ -125,10 +126,21 @@ function cancelActiveScan() {
   current.cancel();
 }
 
+function scanCacheKey(config) {
+  return JSON.stringify({
+    roots: config.roots,
+    linked: config.linked,
+    scanDepth: config.scanDepth,
+    agentSources: config.agentSources,
+    agentScopeAll: config.agentScopeAll,
+    agentDays: config.agentDays,
+  });
+}
+
 async function getScan(force = false, snapshot = true, res = null) {
   const state = loadState();
-  const rootKey = state.config.roots.join(' · ');
-  if (!cachedScan || force || cachedScan.rootDir !== rootKey) {
+  const rootKey = scanCacheKey(state.config);
+  if (!cachedScan || force || cachedScan.cacheKey !== rootKey) {
     if (force && activeScan) cancelActiveScan();
     if (!activeScan || activeScan.rootKey !== rootKey) {
       cancelActiveScan();
@@ -139,7 +151,7 @@ async function getScan(force = false, snapshot = true, res = null) {
         cancel: job.cancel,
         promise: job.promise.then((result) => {
           if (activeScan === entry) {
-            cachedScan = result;
+            cachedScan = { ...result, cacheKey: rootKey };
             activeScan = null;
           }
           return result;
@@ -301,6 +313,7 @@ const server = http.createServer(async (req, res) => {
         identity: globalIdentity(),
         suggestions: suggestRoots(),
         agents: detectAvailableAgents(config.agentPaths),
+        sessionAgents: SESSION_AGENTS,
       });
     }
     if (pathname === '/api/pick-folder' && req.method === 'POST') {
@@ -322,7 +335,15 @@ const server = http.createServer(async (req, res) => {
         res.once('close', onClose);
         try {
           const { items, repoCount, identities } = await job.promise;
-          return sendJson(res, 200, { repoCount, worktrees: items.filter(i => i.kind === 'worktree').length, identities });
+          const agentSessionCount = config.agentSources?.length
+            ? scanAgentSessions(config, { knownPaths: items.map((i) => i.dir) }).length
+            : 0;
+          return sendJson(res, 200, {
+            repoCount,
+            worktrees: items.filter(i => i.kind === 'worktree').length,
+            identities,
+            agentSessionCount,
+          });
         } finally {
           res.off('close', onClose);
         }
@@ -481,7 +502,13 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/open-path' && req.method === 'POST') {
       const body = await readJsonBody(req);
       const targetPath = String(body.path || '');
-      const allowed = (await getScan(false, false, res)).board.tasks.some(t=>t.requirement?.path===targetPath || t.worktrees.some(w=>w.path===targetPath));
+      const allowed = (await getScan(false, false, res)).board.tasks.some(
+        (t) =>
+          t.requirement?.path === targetPath ||
+          t.agentCwd === targetPath ||
+          (t.agentSessions || []).some((s) => s.cwd === targetPath) ||
+          t.worktrees.some((w) => w.path === targetPath)
+      );
       if (!allowed || !targetPath || !fs.existsSync(targetPath)) {
         return sendJson(res, 400, { error: '路径不存在' });
       }

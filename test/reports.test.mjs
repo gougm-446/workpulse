@@ -86,3 +86,22 @@ test('无效日期和过期视图不会生成报告',async()=>{
   await assert.rejects(summaryRequest(board,{...query,anchor:'2024-02-30'}),/有效/);
   await assert.rejects(summaryRequest(board,{...query,revision:'old'}),/已变化/);
 });
+
+test('AI 结构化周报按本周进展、风险点、下周计划规范输出 Markdown',()=>{
+  const t=task('rebate',{title:'返补管理新增+审批模块',groupLabel:'返补管理',blocker:'依赖魔方侧接口改造',notes:[{createdAt:date,text:'新增与审批主流程联调完成'}]});
+  const report=summarize({},[t],'week',anchor);
+  const facts=factsFor(report);
+  const raw={
+    overview:'本周完成返补管理新增与审批主流程联调，重点关注魔方侧接口部署节点。',
+    progressLines:['【返补管理】返补管理新增+审批模块 — 联调中｜新增与审批主流程联调完成｜12/31 提测'],
+    risks:['风险：结算明细单导出依赖魔方侧接口改造｜影响：12/30 未部署将导致 12/31 联调顺延｜需魔方侧负责人 12/30 18:00 前完成部署'],
+    nextPlans:['【返补管理】返补管理新增+审批模块 — 完成提测并修复回归问题｜1/5 上线'],
+    items:[{index:0,title:'返补管理新增+审批模块',work:'完成新增与审批主流程联调',stage:'联调中，计划 12/31 提测',suggestion:''}],
+  };
+  const validated=validateSummary(raw,facts);
+  const result=present(report,validated);
+  assert.ok(result.structured);
+  assert.match(result.markdown,/## 本周进展[\s\S]*【返补管理】.*— 联调中｜/);
+  assert.match(result.markdown,/## 风险点[\s\S]*风险：结算明细单导出依赖魔方侧接口改造/);
+  assert.match(result.markdown,/## 下周计划[\s\S]*【返补管理】.*｜1\/5 上线/);
+});

@@ -112,6 +112,8 @@ export function mergeScannedWithState(scanResult, state) {
       repos: [],
       totalDirty: 0,
       totalUnpushed: 0,
+      canSubmitCode: false,
+      agentSessions: [],
       worktrees: [],
       recentCommits: [],
       requirement: null,

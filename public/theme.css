@@ -1,0 +1,46 @@
+/* Standalone defaults. Hosts can provide semantic tokens or a theme pair. */
+:root {
+  --theme-color: #13655b;
+  --theme-vision: #e5f5f3;
+  --primary: var(--colorPrimary, var(--theme-color));
+  --primary-text: var(--colorPrimaryText, var(--theme-color));
+  --primary-border: var(--colorPrimaryBorder, var(--theme-color));
+  --primary-soft: var(--colorPrimaryBg, var(--theme-vision));
+  --primary-hover: color-mix(in srgb, var(--primary), black 12%);
+  --primary-line: color-mix(in srgb, var(--primary-border) 24%, var(--surface));
+  --ring: 0 0 0 2px color-mix(in srgb, var(--primary-border) 14%, transparent);
+  --bg: var(--colorBgLayout, #f6f8fb);
+  --surface: var(--colorBgContainer, white);
+  --surface-subtle: var(--colorFillQuaternary, #fafafa);
+  --fill: var(--colorFillTertiary, rgb(0 0 0 / 4%));
+  --border: var(--colorBorderSecondary, #f0f0f0);
+  --border-strong: var(--colorBorder, #d9d9d9);
+  --text: var(--colorText, rgb(0 0 0 / 88%));
+  --text-secondary: var(--colorTextSecondary, rgb(0 0 0 / 65%));
+  --text-muted: var(--colorTextTertiary, rgb(0 0 0 / 45%));
+  --mask: var(--colorBgMask, rgb(0 0 0 / 45%));
+  --focus-bg: var(--primary-soft);
+  --focus-border: var(--primary-border);
+  --spotlight: var(--colorBgSpotlight, rgb(0 0 0 / 85%));
+  --warn-line: var(--colorWarningBorder, #ffe58f);
+  --warn-mark: var(--colorWarningActive, #d48806);
+  --red-line: var(--colorErrorBorder, #ffa39e);
+  --warn-bg: var(--colorWarningBg, #fffbe6);
+  --warn-text: var(--colorWarningText, #874d00);
+  --purple-bg: var(--Colors-purple-1, #f9f0ff);
+  --purple-text: var(--Colors-purple-6, #722ed1);
+  --green-bg: var(--colorSuccessBg, #f6ffed);
+  --green-text: var(--colorSuccessText, #135200);
+  --red-bg: var(--colorErrorBg, #fff1f0);
+  --red-text: var(--colorErrorActive, #cf1322);
+  --info-bg: var(--Colors-blue-1, #f0f6ff);
+  --info-text: var(--Colors-blue-7, #0053cf);
+  --shadow-sm: 0 1px 2px var(--fill);
+  --shadow-md: 0 4px 16px rgb(0 0 0 / 8%);
+  --radius: 8px;
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+:focus-visible { outline:2px solid var(--primary-border); outline-offset:2px; }
+::selection { background:var(--primary-soft); color:var(--primary-text); }
+:is(.brand,aside strong) svg rect { fill:var(--primary); }
+:is(.brand,aside strong) svg path { stroke:var(--surface); }

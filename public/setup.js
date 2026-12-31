@@ -111,8 +111,8 @@ function updateAgentHint() {
   const install = joy && !info?.available && !paths.joycode && !changed;
   const login = joy && !!joyResult?.needsLogin;
   if (document.activeElement !== $('agentPath')) $('agentPath').value = paths[selected] || '';
-  $('agentPath').placeholder = '填写完整路径，留空恢复自动检测';
-  $('pathHelp').textContent = '终端执行 command -v '+name+'，Windows 执行 where.exe '+name+'。仅填写可信的 CLI 文件路径。';
+  $('agentPath').placeholder = '填写 CLI 文件路径，或直接选择/粘贴 Agent 安装目录';
+  $('pathHelp').textContent = '可直接点右侧「选择目录」选中 Agent 文件夹（如 ~/.joycode、~/.local/bin、nvm bin 目录），系统会自动向下查找 '+name+'；也可填完整文件路径。';
   $('joyStatus').hidden = !joy;
   $('joyLogin').hidden = !login;
   const repair = joy && !changed && !login && !paths.joycode && info?.available && joyResult?.ok === false;
@@ -162,6 +162,30 @@ function agentChanged() {
 $('agentPath').oninput = () => {
   paths[$('aiAgent').value] = $('agentPath').value.trim();
   agentChanged();
+};
+
+$('pickAgentDir').onclick = async () => {
+  if (busy || agentBusy) return;
+  const btn = $('pickAgentDir');
+  const prev = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '选择中…';
+  try {
+    const res = await request('/api/pick-folder', 'POST', {});
+    if (res.paths?.length) {
+      const selected = $('aiAgent').value || 'joycode';
+      paths[selected] = res.paths[0];
+      $('agentPath').value = res.paths[0];
+      agentChanged();
+      await agentAction('recheck');
+    }
+  } catch (err) {
+    $('agentHint').dataset.state = 'error';
+    $('agentHint').textContent = err.message;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = prev;
+  }
 };
 
 async function agentAction(action) {
@@ -225,6 +249,10 @@ function showStep(rules) {
   updateAgentHint();
 }
 
+function selectedAgentSources() {
+  return [...document.querySelectorAll('input[name="agentSource"]:checked')].map((el) => el.value);
+}
+
 function values() {
   const pendingManual = $('manualInput').value.trim();
   if (pendingManual) {
@@ -235,6 +263,10 @@ function values() {
     roots: [...selectedRoots],
     emails: $('emails').value.split(/[,，\s]+/).filter(Boolean),
     linked: $('linked').checked,
+    scanDepth: Number($('scanDepth').value) || 6,
+    agentSources: selectedAgentSources(),
+    agentScopeAll: $('agentScopeAll').checked,
+    agentDays: Number($('agentDays').value) || 14,
     ai: $('ai').checked,
     agentPaths: paths,
     ...Object.fromEntries(fields.map(key => [key, $(key).value]))
@@ -296,10 +328,14 @@ form.onsubmit = async event => {
       location.replace('/');
       return;
     }
-    const { roots, emails, linked } = data;
-    const result = await request('/api/preview', 'POST', { roots, emails, linked });
-    $('summary').textContent = result.repoCount ? '已发现 ' + result.repoCount + ' 个仓库 · ' + result.worktrees + ' 个关联 Worktree' :
-      '未发现 Git 仓库，可返回检查路径或继续手动管理任务';
+    const { roots, emails, linked, scanDepth, agentSources, agentScopeAll, agentDays } = data;
+    const result = await request('/api/preview', 'POST', { roots, emails, linked, scanDepth, agentSources, agentScopeAll, agentDays });
+    const parts = [];
+    if (result.repoCount) parts.push('已发现 ' + result.repoCount + ' 个仓库 · ' + result.worktrees + ' 个关联 Worktree');
+    if (agentSources.length) parts.push((result.agentSessionCount || 0) + ' 条 Agent 对话');
+    $('summary').textContent = parts.length
+      ? parts.join(' · ')
+      : '未发现 Git 仓库，可调大扫描深度、返回检查路径或继续手动管理任务';
     $('detected').textContent = emails.length ? '指定邮箱 · ' + emails.join('、') :
       result.identities.length ? '按仓库识别 · ' + result.identities.join('、') : '未识别邮箱，仅使用本地分支操作记录';
     showStep(true);
@@ -322,7 +358,13 @@ try {
   renderRoots();
   $('emails').value = config.emails.join(', ');
   for (const key of fields) $(key).value = config[key] || (key === 'aiAgent' ? 'joycode' : '');
-  for (const key of ['linked', 'ai']) $(key).checked = config[key];
+  for (const key of ['linked', 'ai', 'agentScopeAll']) $(key).checked = Boolean(config[key]);
+  $('scanDepth').value = String(config.scanDepth || 6);
+  $('agentDays').value = String(config.agentDays || 14);
+  const enabledSources = new Set(Array.isArray(config.agentSources) ? config.agentSources : []);
+  for (const el of document.querySelectorAll('input[name="agentSource"]')) {
+    el.checked = enabledSources.has(el.value);
+  }
   renderSuggestions(suggestions);
   paths = config.agentPaths || {};
   renderAgents(agents);
