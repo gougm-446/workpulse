@@ -90,7 +90,15 @@
               <option value="cursor">Cursor Agent</option>
             </select>
           </label>
-          <p id="agentHint" class="agent-hint"></p>
+          <div class="agent-result">
+            <p id="agentHint" class="agent-hint" role="status"></p>
+            <button class="btn-secondary" type="button" id="recheck">重新检测</button>
+          </div>
+          <details id="agentDetails">
+            <summary>手动指定 CLI 路径</summary>
+            <input id="agentPath" type="text" aria-label="CLI 路径" spellcheck="false" autocomplete="off">
+            <p class="agent-hint" id="pathHelp"></p>
+          </details>
         </div>
       </div>
     </section>

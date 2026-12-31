@@ -443,3 +443,10 @@ button:disabled {
   .grid { grid-template-columns: 1fr; gap: 12px }
   footer { flex-wrap: wrap }
 }
+.agent-result { display:flex; gap:12px; align-items:center; margin-top:10px }
+.agent-result button { flex:none; padding:6px 10px; font-size:12px }
+.agent-hint { overflow-wrap:anywhere }
+.agent-result .agent-hint { margin:0; flex:1 }
+#agentDetails { font-size:13px; margin-top:12px; color:#08796a }
+#agentDetails summary { cursor:pointer }
+#agentPath { margin-top:8px }

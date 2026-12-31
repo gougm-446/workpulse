@@ -4,6 +4,8 @@ let second = false;
 let busy = false;
 let selectedRoots = [];
 let detectedAgents = [];
+let paths = {};
+let revision = 0;
 const fields = ['main', 'test', 'release', 'prefix', 'platform', 'mrTemplate', 'aiAgent'];
 
 async function request(url, method = 'GET', body) {
@@ -100,14 +102,33 @@ function updateAgentHint() {
   if (!enabled) return;
   const selected = $('aiAgent').value || 'joycode';
   const info = detectedAgents.find(a => a.id === selected);
-  if (!info) {
-    $('agentHint').textContent = '将使用本机已登录的 CLI Agent 生成 AI 总结。';
-    return;
-  }
-  $('agentHint').textContent = info.available
-    ? `本机已检测到 ${info.label} CLI，可直接用于生成日/周/月报 AI 总结。`
-    : `暂未在 PATH 中检测到 ${info.label} CLI，你可以先保存配置，安装并登录 ${info.label} 后使用，或切换其他已检测到的 Agent。`;
+  const name = selected === 'cursor' ? 'cursor-agent' : selected;
+  $('agentPath').value = paths[selected] || '';
+  $('agentPath').placeholder = '填写完整路径，留空恢复自动检测';
+  $('pathHelp').textContent = '终端执行 command -v '+name+'，Windows 执行 where.exe '+name+'。仅填写可信的 CLI 文件路径。';
+  $('agentHint').textContent = info?.available
+    ? '已找到 '+info.path+'。尚未验证登录状态及报表能力。'
+    : (info?.issue || '未找到 CLI')+'。可手动指定路径后重新检测。';
 }
+
+$('agentPath').oninput = () => {
+  revision++;
+  paths[$('aiAgent').value] = $('agentPath').value.trim();
+  $('agentHint').textContent = '路径已更改，点击重新检测。';
+};
+$('recheck').onclick = async () => {
+  const token = ++revision;
+  $('recheck').disabled = true;
+  $('agentHint').textContent = '正在检测本机 CLI…';
+  try {
+    const { agents } = await request('/api/agents','POST',{agentPaths:paths});
+    if (token === revision) renderAgents(agents);
+  } catch (err) {
+    if (token === revision) $('agentHint').textContent = err.message;
+  } finally {
+    $('recheck').disabled = false;
+  }
+};
 
 function showStep(rules) {
   second = rules;
@@ -136,6 +157,7 @@ function values() {
     emails: $('emails').value.split(/[,，\s]+/).filter(Boolean),
     linked: $('linked').checked,
     ai: $('ai').checked,
+    agentPaths: paths,
     ...Object.fromEntries(fields.map(key => [key, $(key).value]))
   };
 }
@@ -223,6 +245,7 @@ try {
   for (const key of fields) $(key).value = config[key] || (key === 'aiAgent' ? 'joycode' : '');
   for (const key of ['linked', 'ai']) $(key).checked = config[key];
   renderSuggestions(suggestions);
+  paths = config.agentPaths || {};
   renderAgents(agents);
   showStep(false);
   $('next').disabled = false;

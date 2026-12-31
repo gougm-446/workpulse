@@ -4,7 +4,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 
 export const AI_AGENTS = [
-  { id: 'joycode', label: 'JoyCode', bins: ['joycode'] },
+  { id: 'joycode', label: 'JoyCode', bins: ['joycode','joycode-cli'] },
   { id: 'codex', label: 'Codex', bins: ['codex'] },
   { id: 'claude', label: 'Claude Code', bins: ['claude'] },
   { id: 'cursor', label: 'Cursor Agent', bins: ['cursor-agent', 'agent'] },
@@ -14,7 +14,7 @@ export const AI_AGENT_IDS = AI_AGENTS.map((a) => a.id);
 
 export const defaults = {
   roots: [], emails: [], main: '', test: 'test', release: 'release', prefix: '',
-  platform: 'auto', mrTemplate: '', linked: false, ai: false, aiAgent: 'joycode'
+  platform: 'auto', mrTemplate: '', linked: false, ai: false, aiAgent: 'joycode', agentPaths: {}
 };
 
 export function normalize(input) {
@@ -47,6 +47,7 @@ export function normalize(input) {
   config.linked = input.linked === true;
   config.ai = input.ai === true;
   config.aiAgent = AI_AGENT_IDS.includes(input.aiAgent) ? input.aiAgent : defaults.aiAgent;
+  config.agentPaths = agentPaths(input.agentPaths);
   config.prefix = String(input.prefix || '').trim().slice(0, 64);
   if (['github', 'gitlab', 'auto'].includes(input.platform)) config.platform = input.platform;
   const tpl = String(input.mrTemplate || '').trim().slice(0, 300);
@@ -73,29 +74,93 @@ function isExecutableFile(filePath) {
   }
 }
 
-export function resolveCommand(names) {
-  const pathDirs = (process.env.PATH || '').split(path.delimiter).filter(Boolean);
-  const extraDirs = process.platform === 'win32'
-    ? []
-    : [path.join(os.homedir(), '.local', 'bin'), '/opt/homebrew/bin', '/usr/local/bin'];
-  const searchDirs = [...new Set([...pathDirs, ...extraDirs])];
-  const exts = process.platform === 'win32' ? ['.exe', '.cmd', '.bat', ''] : [''];
-
-  for (const name of names) {
-    for (const dir of searchDirs) {
-      for (const ext of exts) {
-        const candidate = path.join(dir, name + ext);
-        if (isExecutableFile(candidate)) return candidate;
-      }
-    }
+function searchDirs() {
+  const home = os.homedir();
+  const dirs = (process.env.PATH || '').split(path.delimiter)
+    .map(dir=>dir.replace(/^"|"$/g,'')).filter(dir=>path.isAbsolute(dir) && !dir.split(path.sep).includes('node_modules'));
+  const prefix = process.env.npm_config_prefix || process.env.npm_config_global_prefix;
+  if (prefix && path.isAbsolute(prefix)) dirs.push(process.platform==='win32' ? prefix : path.join(prefix,'bin'));
+  dirs.push(path.dirname(process.execPath));
+  for (const sub of ['.joycode/bin','.joycode/cli/bin','.local/bin','bin','.npm-global/bin','.npm/bin',
+    '.volta/bin','.bun/bin','.local/share/pnpm','Library/pnpm','.asdf/shims','.local/share/mise/shims']) {
+    dirs.push(path.join(home,sub));
   }
-  return '';
+  if (process.platform === 'win32') {
+    dirs.push(path.join(process.env.APPDATA || path.join(home,'AppData','Roaming'),'npm'),
+      path.join(process.env.LOCALAPPDATA || path.join(home,'AppData','Local'),'pnpm'));
+  } else {
+    dirs.push('/opt/homebrew/bin','/usr/local/bin');
+    const versions = path.join(process.env.NVM_DIR || path.join(home,'.nvm'),'versions/node');
+    try {
+      for (const v of fs.readdirSync(versions).sort((a,b)=>b.localeCompare(a,'en',{numeric:true}))) {
+        if (/^v\d/.test(v)) dirs.push(path.join(versions,v,'bin'));
+      }
+    } catch { /* nvm is optional */ }
+  }
+  return [...new Set(dirs)];
 }
 
-export function detectAvailableAgents() {
-  return AI_AGENTS.map(({ id, label, bins }) => {
-    const command = resolveCommand(bins);
-    return { id, label, available: Boolean(command) };
+export function agentPaths(input) {
+  const paths = {};
+  for (const {id,bins} of AI_AGENTS) {
+    const value = String(input?.[id] || '').trim().replace(/^~(?=[/\\]|$)/,()=>os.homedir());
+    if (!value) continue;
+    const name = path.basename(value).replace(/\.(exe|cmd)$/i,'').toLowerCase();
+    if (!path.isAbsolute(value) || !bins.includes(name) || /[\0\r\n]/.test(value)) {
+      throw Error('请输入 '+bins.join(' 或 ')+' 的完整文件路径，不要附带命令参数');
+    }
+    paths[id] = path.normalize(value);
+  }
+  return paths;
+}
+
+// Standard Windows npm shims launch a JS entry point. Run Node directly, never interpolate a report into cmd.exe.
+function invocation(file) {
+  if (process.platform!=='win32' || !/\.cmd$/i.test(file)) return {bin:file,args:[]};
+  const shim = fs.readFileSync(file,'utf8');
+  const entry = shim.match(/"(?:%dp0%|%~dp0)[\\/]?(node_modules[\\/][^"]+\.[cm]?js)"/i)?.[1];
+  if (!entry) return null;
+  const script = path.resolve(path.dirname(file),entry);
+  return fs.existsSync(script) ? {bin:process.execPath,args:[script]} : null;
+}
+
+export function resolveAgent(meta, paths = {}, dirs = searchDirs()) {
+  const {id,label,bins} = meta;
+  const custom = agentPaths(paths)[id];
+  const exts = process.platform==='win32' ? ['.exe','.cmd'] : [''];
+  const candidates = custom ? [custom] : dirs.flatMap(dir=>bins.flatMap(name=>exts.map(ext=>path.join(dir,name+ext))));
+  let issue = '';
+  for (const file of candidates) {
+    try {
+      const real = safeRealpath(file);
+      if (!real) {
+        if (!issue && fs.lstatSync(file,{throwIfNoEntry:false})?.isSymbolicLink()) issue = '命令链接已失效 · '+file;
+        continue;
+      }
+      if (id==='joycode' && /[\\/]Resources[\\/]app[\\/]bin[\\/]joycode(?:\.cmd)?$/i.test(real)) {
+        issue = '只找到 JoyCode IDE 启动器，需要支持 exec 的 Agent CLI';
+        continue;
+      }
+      if (!isExecutableFile(file)) {
+        issue = '文件不可执行 · '+file;
+        continue;
+      }
+      const command = invocation(file);
+      if (command) return {id,label,available:true,path:file,command};
+      issue = '无法识别此启动脚本，请指定 CLI 可执行文件';
+    } catch { /* inaccessible directories are skipped */ }
+  }
+  if (!issue && !custom && id==='joycode' && fs.existsSync('/Applications/JoyCode.app')) {
+    issue = '检测到 JoyCode 桌面应用，未找到支持 exec 的独立 CLI';
+  }
+  return {id,label,available:false,path:'',issue:issue || (custom ? '指定路径不存在或无法访问' : '未找到 '+label+' CLI')};
+}
+
+export function detectAvailableAgents(paths = {}) {
+  const dirs = searchDirs();
+  return AI_AGENTS.map(meta=>{
+    const {command,...info} = resolveAgent(meta,paths,dirs);
+    return info;
   });
 }
 

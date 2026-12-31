@@ -249,13 +249,19 @@ const server = http.createServer(async (req, res) => {
       cancelActiveScan();
       return serveStatic(req, res, pathname);
     }
+    if (pathname === '/api/agents' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      try { return sendJson(res,200,{agents:detectAvailableAgents(body.agentPaths)}); }
+      catch (err) { return sendJson(res,400,{error:err.message}); }
+    }
     if (pathname === '/api/config' && req.method === 'GET') {
       cancelActiveScan();
+      const { config } = loadState();
       return sendJson(res, 200, {
-        config: loadState().config,
+        config,
         identity: globalIdentity(),
         suggestions: suggestRoots(),
-        agents: detectAvailableAgents(),
+        agents: detectAvailableAgents(config.agentPaths),
       });
     }
     if (pathname === '/api/pick-folder' && req.method === 'POST') {

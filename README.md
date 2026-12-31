@@ -9,26 +9,27 @@
 
 ## 一键启动（支持 `npx`）
 
-### 方式一：通过 GitHub 直接启动（无需下载源码）
+### 方式一 · 首次通过 GitHub 启动
 
 ```bash
 npx --yes github:gougm-446/workpulse
 ```
 
-### 方式二：通过本地安装包 `.tgz` 启动
-
-收到 `workpulse-1.1.0.tgz` 后，无需解压，直接在终端执行：
+首次运行会把程序安装到当前用户的 `~/.workpulse/runtime/`，随后打开工作台。关闭服务后，下次直接运行以下命令，无需访问 GitHub，也不依赖 npm 缓存。
 
 ```bash
-npx --yes file:./workpulse-1.1.0.tgz
+workpulse
 ```
 
-> 若使用绝对路径，请保留 `file:` 前缀：`npx --yes file:/path/to/workpulse-1.1.0.tgz`。
-> 如果希望后续在任意目录直接输入 `workpulse` 或 `npx workpulse` 启动，可执行一次全局安装：
-> ```bash
-> npm install -g ./workpulse-1.1.0.tgz
-> workpulse
-> ```
+命令优先放在 PATH 中已有的用户级目录。若终端提示目录不在 PATH，请按提示将该目录加入用户 PATH 后重开终端。不会改写 shell 启动文件、覆盖其他同名程序或要求 sudo。再次用 npx 启动新版本即可更新。仅临时运行可追加 `--no-install`。
+
+### 方式二 · 使用本地安装包
+
+将安装包放在当前目录，保留 `file:` 前缀。
+
+```bash
+npx --offline --yes file:./workpulse-1.3.0.tgz
+```
 
 ### 方式三：克隆项目目录启动
 
@@ -47,12 +48,19 @@ npm start
 
 随时可在左侧导航点击 **「工作区设置」**（或启动时附加 `--setup`）调整配置。
 
+### Agent 检测
+
+工作区设置默认选择 JoyCode，AI 总结默认关闭。检测会查找 PATH、用户级安装目录、npm、nvm、pnpm 和常见 CLI 目录。仅找到文件无法证明已登录或支持生成报告。JoyCode 需要可执行 `exec` 的 CLI，桌面应用和编辑器启动器无法替代它。
+
+若缺少命令，可以在终端执行 `command -v joycode`（Windows 用 `where.exe joycode`），在对应 Agent 下填写可信的完整文件路径，点击「重新检测」后保存。每个 Agent 单独保存，清空路径恢复自动检测。Windows 支持 .exe 及标准 npm 的 Node.js .cmd 启动脚本。
+
 ## 命令行参数
 
 ```text
-workpulse [--port 4399] [--data-dir ~/.workpulse] [--setup] [--no-open]
+workpulse [--port 4399] [--data-dir ~/.workpulse] [--setup] [--no-open] [--install | --no-install]
 ```
 
+- `--install` 显式安装本地命令，`--no-install` 跳过安装。查询版本和帮助不会安装。
 - `--port <port>`：指定监听端口（默认 `4399`，仅绑定 `127.0.0.1` 本机回环地址）
 - `--data-dir <dir>`：指定本地数据保存目录（默认 `~/.workpulse`，也可通过环境变量 `WORKPULSE_DATA_DIR` 设置）
 - `--setup`：启动后直接打开工作区设置页

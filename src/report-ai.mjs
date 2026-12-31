@@ -4,7 +4,7 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { bounds, dateKey, periods, pending, summarize, reportInput } from '../public/progress.js';
-import { AI_AGENTS, resolveCommand } from './config.mjs';
+import { AI_AGENTS, resolveAgent } from './config.mjs';
 import { getDataDir } from './store.mjs';
 
 const string = { type: 'string' };
@@ -105,15 +105,14 @@ export function extractJson(stdout) {
   throw Error('AI 未返回可用报告，请重试');
 }
 
-function agentSpec(agentId, prompt) {
+function agentSpec(agentId, prompt, paths) {
   const meta = AI_AGENTS.find(a => a.id === agentId) || AI_AGENTS[0];
-  const bin = resolveCommand(meta.bins);
-  if (!bin) {
-    throw Error(`本机未找到 ${meta.label} CLI，请先安装对应命令行工具或在工作区设置中切换其他 Agent`);
-  }
+  const agent = resolveAgent(meta,paths);
+  if (!agent.available) throw Error(agent.issue+'，请检查工作区设置中的 CLI 路径');
+  const command = agent.command;
   if (meta.id === 'codex') {
     return {
-      meta, bin, stdinPrompt: true,
+      meta, command, stdinPrompt: true,
       args: [
         'exec', '--ignore-user-config', '--ephemeral', '--skip-git-repo-check', '--sandbox', 'read-only',
         ...['shell_tool', 'apps', 'plugins', 'hooks', 'memories', 'multi_agent', 'image_generation', 'view_image']
@@ -125,34 +124,34 @@ function agentSpec(agentId, prompt) {
   }
   if (meta.id === 'claude') {
     return {
-      meta, bin, stdinPrompt: true,
+      meta, command, stdinPrompt: true,
       args: ['-p', '--output-format', 'text', '--permission-mode', 'plan', '--tools', '']
     };
   }
   if (meta.id === 'cursor') {
     return {
-      meta, bin, stdinPrompt: false,
+      meta, command, stdinPrompt: false,
       args: ['--print', '--mode', 'ask', '--output-format', 'text', prompt]
     };
   }
   // Default: joycode
   return {
-    meta, bin, stdinPrompt: true,
+    meta, command, stdinPrompt: true,
     args: ['exec', '--ephemeral', '--skip-git-repo-check', '--sandbox', 'read-only', '--output-schema', 'schema.json', '--color', 'never', '-']
   };
 }
 
-export async function generate(facts, agentId = 'joycode') {
+export async function generate(facts, agentId = 'joycode', paths = {}) {
   const prompt = instruction + '\n' + JSON.stringify(facts);
   if (Buffer.byteLength(prompt) > 85000) throw Error('此范围记录过多，请搜索需求或缩短周期后生成');
-  const spec = agentSpec(agentId, prompt);
+  const spec = agentSpec(agentId, prompt, paths);
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'workpulse-ai-'));
   try {
     await fs.writeFile(path.join(dir, 'schema.json'), JSON.stringify(schema), { mode: 0o600 });
     const stdout = await new Promise((resolve, reject) => {
-      const child = execFile(spec.bin, spec.args, {
+      const child = execFile(spec.command.bin, [...spec.command.args,...spec.args], {
         cwd: dir, timeout: 150000, maxBuffer: 2 * 1024 * 1024, encoding: 'utf8',
-        env: { HOME: os.homedir(), PATH: process.env.PATH, LANG: 'en_US.UTF-8', TMPDIR: os.tmpdir() }
+        env: { HOME: os.homedir(), PATH: [path.dirname(spec.command.bin),process.env.PATH].join(path.delimiter), LANG: 'en_US.UTF-8', TMPDIR: os.tmpdir() }
       }, (err, out, stderr) => {
         if (!err) return resolve(out);
         const label = spec.meta.label;
@@ -206,7 +205,7 @@ export async function summaryRequest(board, body) {
   if (inFlight.has(key)) return inFlight.get(key);
   if (mode === 'lookup') return { result: null };
   if (inFlight.size >= 2) throw Error('已有两份报告正在生成，请稍后重试');
-  const job = generate(facts, agentId).then(async summary => {
+  const job = generate(facts, agentId, board.config?.agentPaths).then(async summary => {
     const result = { ...summary, generatedAt: new Date().toISOString(), agent: agentId, agentLabel };
     await fs.mkdir(cacheDir, { recursive: true, mode: 0o700 });
     const tmp = file + '.' + process.pid + '.tmp';
