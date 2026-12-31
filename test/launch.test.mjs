@@ -52,3 +52,17 @@ test('失效链接、IDE 和真正的 CLI 可区分，手动路径优先且报�
   const result = await generate({requirements:[]},'joycode',{joycode:good});
   assert.equal(result.overview,'fixture');
 });
+
+test('Antigravity 检测 agy，报告使用受限的单次打印模式',posix,async t=>{
+  const home = temp(t);
+  const file = path.join(home,'agy');
+  fs.writeFileSync(file,`#!/usr/bin/env node
+const args = process.argv.slice(2);
+if (!args.includes('--sandbox') || !args.includes('--disable-slash-commands') ||
+    !args.some(a=>a.startsWith('--print=') && a.includes('requirements'))) process.exit(1);
+console.log(JSON.stringify({overview:'ok',items:[]}));`,{mode:0o755});
+  const meta = AI_AGENTS.find(a=>a.id==='antigravity');
+  assert.equal(resolveAgent(meta,{},[home]).path,file);
+  assert.throws(()=>agentPaths({antigravity:path.join(home,'antigravity')}));
+  assert.equal((await generate({requirements:[]},meta.id,{antigravity:file})).overview,'ok');
+});

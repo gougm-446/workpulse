@@ -1,11 +1,13 @@
+import { desktopInstalled, managedJoyCode } from './joycode.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 
 export const AI_AGENTS = [
-  { id: 'joycode', label: 'JoyCode', bins: ['joycode','joycode-cli'] },
+  { id: 'joycode', label: 'JoyCode', bins: ['joycode-cli','joycode'] },
   { id: 'codex', label: 'Codex', bins: ['codex'] },
+  { id: 'antigravity', label: 'Antigravity', bins: ['agy'] },
   { id: 'claude', label: 'Claude Code', bins: ['claude'] },
   { id: 'cursor', label: 'Cursor Agent', bins: ['cursor-agent', 'agent'] },
 ];
@@ -124,11 +126,21 @@ function invocation(file) {
   return fs.existsSync(script) ? {bin:process.execPath,args:[script]} : null;
 }
 
-export function resolveAgent(meta, paths = {}, dirs = searchDirs()) {
+// A previous opt-in session helper used the CLI filename but cannot generate summaries unattended.
+function isSessionHelper(file) {
+  if (fs.statSync(file).size > 32768) return false;
+  return fs.readFileSync(file,'utf8').includes('WorkPulse / JoyCode desktop session helper');
+}
+
+export function resolveAgent(meta, paths = {}, dirs) {
   const {id,label,bins} = meta;
   const custom = agentPaths(paths)[id];
   const exts = process.platform==='win32' ? ['.exe','.cmd'] : [''];
-  const candidates = custom ? [custom] : dirs.flatMap(dir=>bins.flatMap(name=>exts.map(ext=>path.join(dir,name+ext))));
+  const joy = id==='joycode';
+  const info = joy ? {desktopInstalled:desktopInstalled(),managed:false} : {};
+  const locations = dirs ?? searchDirs();
+  const candidates = custom ? [custom] : bins.flatMap(name=>locations.flatMap(dir=>exts.map(ext=>path.join(dir,name+ext))));
+  if (joy && !custom && !dirs) candidates.unshift(managedJoyCode());
   let issue = '';
   for (const file of candidates) {
     try {
@@ -145,21 +157,28 @@ export function resolveAgent(meta, paths = {}, dirs = searchDirs()) {
         issue = '文件不可执行 · '+file;
         continue;
       }
-      const command = invocation(file);
-      if (command) return {id,label,available:true,path:file,command};
+      if (joy && isSessionHelper(real)) {
+        issue = '旧版会话助手不支持自动生成，请清空路径并接入 JoyCode CLI';
+        continue;
+      }
+      if (joy) info.managed = file===managedJoyCode();
+      // npm's local .cmd shim uses .. rather than the global node_modules path.
+      const command = info.managed
+        ? {bin:process.execPath,args:[path.resolve(path.dirname(file),'../@joycode/joycode-cli/bin/joycode.js')]}
+        : invocation(file);
+      if (command) return {id,label,available:true,path:file,command,...info};
       issue = '无法识别此启动脚本，请指定 CLI 可执行文件';
     } catch { /* inaccessible directories are skipped */ }
   }
-  if (!issue && !custom && id==='joycode' && fs.existsSync('/Applications/JoyCode.app')) {
+  if (!issue && !custom && info.desktopInstalled) {
     issue = '检测到 JoyCode 桌面应用，未找到支持 exec 的独立 CLI';
   }
-  return {id,label,available:false,path:'',issue:issue || (custom ? '指定路径不存在或无法访问' : '未找到 '+label+' CLI')};
+  return {id,label,available:false,path:'',...info,issue:issue || (custom ? '指定路径不存在或无法访问' : '未找到 '+label+' CLI')};
 }
 
 export function detectAvailableAgents(paths = {}) {
-  const dirs = searchDirs();
   return AI_AGENTS.map(meta=>{
-    const {command,...info} = resolveAgent(meta,paths,dirs);
+    const {command,...info} = resolveAgent(meta,paths);
     return info;
   });
 }

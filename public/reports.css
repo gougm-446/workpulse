@@ -130,3 +130,5 @@ body:not(.show-progress) #progressView,
   .event-row { grid-template-columns:85px 1fr; gap:3px; }
   .event-row div { grid-column:1 / -1; }
 }
+
+#reportStatus a { color:var(--primary); text-decoration:underline; text-underline-offset:3px; }

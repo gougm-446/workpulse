@@ -6,6 +6,9 @@ let selectedRoots = [];
 let detectedAgents = [];
 let paths = {};
 let revision = 0;
+let checkedPaths = {};
+let agentBusy = false;
+let joyResult = null;
 const fields = ['main', 'test', 'release', 'prefix', 'platform', 'mrTemplate', 'aiAgent'];
 
 async function request(url, method = 'GET', body) {
@@ -78,6 +81,7 @@ function renderSuggestions(list = []) {
 
 function renderAgents(agents = []) {
   detectedAgents = agents;
+  checkedPaths = { ...paths };
   const select = $('aiAgent');
   const current = select.value || 'joycode';
   if (agents.length) {
@@ -87,7 +91,7 @@ function renderAgents(agents = []) {
       opt.value = a.id;
       const tags = [];
       if (a.id === 'joycode') tags.push('默认');
-      tags.push(a.available ? '已检测到' : '未检测到 CLI');
+      tags.push(a.available ? '已找到 CLI' : a.desktopInstalled ? '已找到桌面端' : '未检测到 CLI');
       opt.textContent = `${a.label}（${tags.join(' · ')}）`;
       select.appendChild(opt);
     }
@@ -97,38 +101,113 @@ function renderAgents(agents = []) {
 }
 
 function updateAgentHint() {
-  const enabled = $('ai').checked;
-  $('agentBox').hidden = !enabled;
-  if (!enabled) return;
+  $('agentBox').hidden = !$('ai').checked;
+  if (!$('ai').checked) return;
   const selected = $('aiAgent').value || 'joycode';
+  const joy = selected === 'joycode';
   const info = detectedAgents.find(a => a.id === selected);
-  const name = selected === 'cursor' ? 'cursor-agent' : selected;
-  $('agentPath').value = paths[selected] || '';
+  const name = joy ? 'joycode-cli' : selected === 'antigravity' ? 'agy' : selected === 'cursor' ? 'cursor-agent' : selected;
+  const changed = (paths[selected] || '') !== (checkedPaths[selected] || '');
+  const install = joy && !info?.available && !paths.joycode && !changed;
+  const login = joy && !!joyResult?.needsLogin;
+  if (document.activeElement !== $('agentPath')) $('agentPath').value = paths[selected] || '';
   $('agentPath').placeholder = '填写完整路径，留空恢复自动检测';
   $('pathHelp').textContent = '终端执行 command -v '+name+'，Windows 执行 where.exe '+name+'。仅填写可信的 CLI 文件路径。';
-  $('agentHint').textContent = info?.available
-    ? '已找到 '+info.path+'。尚未验证登录状态及报表能力。'
-    : (info?.issue || '未找到 CLI')+'。可手动指定路径后重新检测。';
+  $('joyStatus').hidden = !joy;
+  $('joyLogin').hidden = !login;
+  const repair = joy && !changed && !login && !paths.joycode && info?.available && joyResult?.ok === false;
+  $('joyRepair').hidden = !repair;
+  $('joyRepair').textContent = info?.managed ? '重装专用 CLI 并测试' : '安装专用 CLI 并测试';
+  $('joyLoginHelp').hidden = !login || !info?.path;
+  if (login && info?.path) {
+    const windows = /^[a-z]:/i.test(info.path);
+    const file = windows ? info.path.replaceAll("'", "''") : info.path.replaceAll("'", "'\\''");
+    $('joyLoginHelp').textContent = '若未自动打开登录页，可在'+(windows ? ' PowerShell ' : '终端')+'运行 '+(windows ? '& ' : '')+"'"+file+"' login，完成后点击「测试连接」。";
+  }
+  $('joyConnect').hidden = !joy || changed || (!info?.available && !install);
+  $('joyConnect').textContent = install ? '一键接入 JoyCode' : '测试连接';
+  $('joyNotice').hidden = $('joyConnect').hidden;
+  $('agentHint').removeAttribute('data-state');
+  if (joy) {
+    $('desktopState').textContent = info?.desktopInstalled ? '已识别桌面端' : '未发现桌面端';
+    $('cliState').textContent = changed ? 'CLI 待检测' : !info?.available ? '未找到 CLI' : info.managed ? '专用 CLI 已安装' : '已找到 CLI';
+    $('modelState').textContent = joyResult?.verified ? '模型可用' : login ? '需登录' : '模型未验证';
+    $('modelState').classList.toggle('verified', !!joyResult?.verified);
+    $('joyNotice').textContent = (install || repair
+      ? '需企业网络和 Node.js 22.22+。将从企业 npm 安装 @joycode/joycode-cli 到 WorkPulse 专用目录，不修改全局配置，可能需要几分钟。'
+      : '') + '测试仅发送虚构示例，不发送任务，可能消耗模型额度。';
+  }
+  if (changed) {
+    $('agentHint').textContent = '路径已更改，请重新检测。';
+  } else if (joy && joyResult) {
+    $('agentHint').dataset.state = joyResult.ok ? 'success' : 'error';
+    $('agentHint').textContent = joyResult.message;
+  } else if (install) {
+    $('agentHint').textContent = info?.desktopInstalled
+      ? '看板通过 JoyCode CLI 生成报告。首次接入时可能需要单独登录。'
+      : '可直接接入 JoyCode 命令行工具，无需安装桌面应用。';
+  } else {
+    $('agentHint').textContent = info?.available
+      ? '已找到 '+info.path+(joy ? '' : '。尚未验证登录状态及报表能力。')
+      : (info?.issue || '未找到 CLI')+'。可手动指定路径后重新检测。';
+  }
+}
+
+function agentChanged() {
+  revision++;
+  joyResult = null;
+  updateAgentHint();
 }
 
 $('agentPath').oninput = () => {
-  revision++;
   paths[$('aiAgent').value] = $('agentPath').value.trim();
-  $('agentHint').textContent = '路径已更改，点击重新检测。';
+  agentChanged();
 };
-$('recheck').onclick = async () => {
+
+async function agentAction(action) {
+  if (agentBusy || busy) return;
   const token = ++revision;
-  $('recheck').disabled = true;
-  $('agentHint').textContent = '正在检测本机 CLI…';
+  const recheck = action === 'recheck';
+  const login = action === 'login';
+  const repair = action === 'repair';
+  const install = repair || action === 'connect' && !paths.joycode && !detectedAgents.find(a => a.id === 'joycode')?.available;
+  const endpoint = recheck ? '/api/agents' : login ? '/api/joycode/login' : '/api/joycode/connect';
+  const body = { agentPaths: paths };
+  if (!login && !recheck) body.install = install;
+  if (repair) body.repair = true;
+  agentBusy = true;
+  $('next').disabled = $('back').disabled = true;
+  joyResult = null;
+  updateAgentHint();
+  for (const button of document.querySelectorAll('.agent-actions button')) button.disabled = true;
+  $('agentHint').textContent = recheck ? '正在检测本机 CLI…' : login ? '请在浏览器完成登录，最多等待 2 分钟…' :
+    install ? '正在安装 JoyCode CLI 并测试连接…' : '正在用虚构示例测试连接…';
   try {
-    const { agents } = await request('/api/agents','POST',{agentPaths:paths});
-    if (token === revision) renderAgents(agents);
+    const result = await request(endpoint, 'POST', body);
+    if (token !== revision) return;
+    if (!recheck) {
+      joyResult = {
+        ...result, verified: !login && result.ok, needsLogin: result.needsLogin || (login && !result.ok),
+        message: result.message + (login && result.ok ? ' 请点击「测试连接」验证模型。' : '')
+      };
+    }
+    renderAgents(result.agents);
   } catch (err) {
-    if (token === revision) $('agentHint').textContent = err.message;
+    if (token !== revision) return;
+    if (login) joyResult = { needsLogin: true, message: err.message };
+    updateAgentHint();
+    $('agentHint').dataset.state = 'error';
+    $('agentHint').textContent = err.message;
   } finally {
-    $('recheck').disabled = false;
+    agentBusy = false;
+    $('next').disabled = $('back').disabled = false;
+    for (const button of document.querySelectorAll('.agent-actions button')) button.disabled = false;
   }
-};
+}
+$('recheck').onclick = () => agentAction('recheck');
+$('joyConnect').onclick = () => agentAction('connect');
+$('joyRepair').onclick = () => agentAction('repair');
+$('joyLogin').onclick = () => agentAction('login');
 
 function showStep(rules) {
   second = rules;
@@ -196,13 +275,13 @@ $('manualInput').onkeydown = (e) => {
   }
 };
 
-$('ai').onchange = updateAgentHint;
-$('aiAgent').onchange = updateAgentHint;
+$('ai').onchange = agentChanged;
+$('aiAgent').onchange = agentChanged;
 $('back').onclick = () => showStep(false);
 
 form.onsubmit = async event => {
   event.preventDefault();
-  if (busy) return;
+  if (busy || agentBusy) return;
   const data = values();
   if (!data.roots.length) {
     $('message').textContent = '请先点击「打开文件夹选择」添加至少一个代码目录';
@@ -247,7 +326,9 @@ try {
   renderSuggestions(suggestions);
   paths = config.agentPaths || {};
   renderAgents(agents);
-  showStep(false);
+  const jumpToAI = location.hash === '#ai' && selectedRoots.length > 0;
+  showStep(jumpToAI);
+  if (jumpToAI) $('aiCard').scrollIntoView({block: 'center'});
   $('next').disabled = false;
 } catch (e) {
   $('message').textContent = e.message;

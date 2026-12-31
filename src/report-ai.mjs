@@ -1,10 +1,11 @@
 import { execFile } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { bounds, dateKey, periods, pending, summarize, reportInput } from '../public/progress.js';
 import { AI_AGENTS, resolveAgent } from './config.mjs';
+import { joyEnv } from './joycode.mjs';
 import { getDataDir } from './store.mjs';
 
 const string = { type: 'string' };
@@ -108,7 +109,7 @@ export function extractJson(stdout) {
 function agentSpec(agentId, prompt, paths) {
   const meta = AI_AGENTS.find(a => a.id === agentId) || AI_AGENTS[0];
   const agent = resolveAgent(meta,paths);
-  if (!agent.available) throw Error(agent.issue+'，请检查工作区设置中的 CLI 路径');
+  if (!agent.available) throw Error(meta.id==='joycode' ? '请在工作区设置中一键接入 JoyCode' : agent.issue+'，请检查工作区设置中的 CLI 路径');
   const command = agent.command;
   if (meta.id === 'codex') {
     return {
@@ -128,36 +129,47 @@ function agentSpec(agentId, prompt, paths) {
       args: ['-p', '--output-format', 'text', '--permission-mode', 'plan', '--tools', '']
     };
   }
+  if (meta.id === 'antigravity') {
+    return {
+      meta, command, stdinPrompt: false,
+      args: ['--no-server', '--sandbox', '--disable-slash-commands', '--print-timeout', '120s', '--print='+prompt]
+    };
+  }
   if (meta.id === 'cursor') {
     return {
       meta, command, stdinPrompt: false,
       args: ['--print', '--mode', 'ask', '--output-format', 'text', prompt]
     };
   }
-  // Default: joycode
+  // JoyCode 1.0.19 rejects --ephemeral. Its chat channel rejects --output-schema;
+  // use a JSON-only prompt and the same local semantic validator as the other agents.
   return {
     meta, command, stdinPrompt: true,
-    args: ['exec', '--ephemeral', '--skip-git-repo-check', '--sandbox', 'read-only', '--output-schema', 'schema.json', '--color', 'never', '-']
+    args: ['exec','--channel','official','--sandbox','read-only','--skip-git-repo-check','--color','never',
+      ...['approval_policy="never"','history.persistence="none"','project_doc_max_bytes=0',
+        'mcp_servers={}','features.plugins_enabled=false','features.multi_agent=false','features.memory_enabled=false',
+        'tools.web_search=false','tools.view_image=false','tools.generate_image=false'].flatMap(value=>['-c',value]), '-']
   };
 }
 
-export async function generate(facts, agentId = 'joycode', paths = {}) {
-  const prompt = instruction + '\n' + JSON.stringify(facts);
+export async function generate(facts, agentId = 'joycode', paths = {}, testId = '') {
+  const prompt = instruction + (testId ? '\n本次为连接测试，overview 中必须原样包含校验码 '+testId+'。' : '') + '\n' + JSON.stringify(facts);
   if (Buffer.byteLength(prompt) > 85000) throw Error('此范围记录过多，请搜索需求或缩短周期后生成');
   const spec = agentSpec(agentId, prompt, paths);
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'workpulse-ai-'));
   try {
-    await fs.writeFile(path.join(dir, 'schema.json'), JSON.stringify(schema), { mode: 0o600 });
+    if (agentId === 'codex') await fs.writeFile(path.join(dir, 'schema.json'), JSON.stringify(schema), { mode: 0o600 });
     const stdout = await new Promise((resolve, reject) => {
       const child = execFile(spec.command.bin, [...spec.command.args,...spec.args], {
         cwd: dir, timeout: 150000, maxBuffer: 2 * 1024 * 1024, encoding: 'utf8',
-        env: { HOME: os.homedir(), PATH: [path.dirname(spec.command.bin),process.env.PATH].join(path.delimiter), LANG: 'en_US.UTF-8', TMPDIR: os.tmpdir() }
+        env: agentId==='joycode' ? joyEnv(spec.command.bin) : { HOME: os.homedir(), PATH: [path.dirname(spec.command.bin),process.env.PATH].join(path.delimiter), LANG: 'en_US.UTF-8', TMPDIR: os.tmpdir() }
       }, (err, out, stderr) => {
         if (!err) return resolve(out);
         const label = spec.meta.label;
         const message = err.code === 'ENOENT' ? `本机未找到 ${label} CLI` :
           err.killed ? '生成超时，请缩小范围重试' :
-            /not logged in|sign in|authenticat|401 Unauthorized/i.test(stderr) ? `请检查 ${label} 登录状态后重试` :
+            /unexpected argument|unrecognized option|unknown option|unknown flag/i.test(stderr) ? label+' 命令不兼容，请在工作区设置检查 CLI 版本' :
+            /未登录|请先登录|登录过期|not logged in|sign in|authenticat|401 Unauthorized/i.test(stderr) ? `请检查 ${label} 登录状态后重试` :
               /rate limit|usage limit|quota/i.test(stderr) ? `${label} 暂无可用额度，请稍后重试或切换其他 Agent` :
                 `${label} 暂时无法生成，请检查网络和登录状态后重试`;
         reject(Error(message));
@@ -171,6 +183,16 @@ export async function generate(facts, agentId = 'joycode', paths = {}) {
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }
+}
+
+export async function verifyJoyCode(paths) {
+  const testId = 'WP-'+randomUUID().slice(0,8);
+  const report = await generate({
+    period: '日报', range:'模拟数据',
+    requirements:[{index:0,title:'搜索筛选',records:[{type:'手记',content:'新增清空按钮，待验证窄屏。'}],
+      now:'推进中',todo:'验证窄屏',allowSuggestion:false}]
+  }, 'joycode', paths, testId);
+  if (!report.overview.includes(testId)) throw Error('模型返回内容未通过校验，请重试');
 }
 
 const inFlight = new Map();
@@ -199,7 +221,7 @@ export async function summaryRequest(board, body) {
   if (mode !== 'refresh') {
     try {
       const data = JSON.parse(await fs.readFile(file, 'utf8'));
-      return { result: { ...validateSummary(data, facts), generatedAt: data.generatedAt, agent: data.agent || agentId, agentLabel: data.agentLabel || agentLabel }, sources };
+      return { cached:true, result: { ...validateSummary(data, facts), generatedAt: data.generatedAt, agent: data.agent || agentId, agentLabel: data.agentLabel || agentLabel }, sources };
     } catch { /* No matching summary yet. */ }
   }
   if (inFlight.has(key)) return inFlight.get(key);

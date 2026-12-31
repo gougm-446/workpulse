@@ -95,12 +95,18 @@ export function initReports({ $, api, esc, toast, renderAll }) {
     $('generateAI').classList.toggle('loading',busy === 'generate');
     $('generateLabel').textContent = busy === 'generate' ? '归纳中…' : ai ? '重新生成' : 'AI 总结';
     $('reportStatus').classList.toggle('report-error',!!error);
-    const agentNames = { joycode: 'JoyCode', codex: 'Codex', claude: 'Claude Code', cursor: 'Cursor Agent' };
+    const agentNames = { joycode: 'JoyCode', codex: 'Codex', antigravity: 'Antigravity', claude: 'Claude Code', cursor: 'Cursor Agent' };
     const agentName = ai?.agentLabel || agentNames[current.agent] || 'JoyCode';
-    $('reportStatus').textContent = error || (!current.enabled ? '本地整理 · 可在工作区设置中开启 AI 总结' : busy === 'generate' ? `正在通过 ${agentName} 按需求整理进展，可以先查看其他日期。` :
+    $('reportStatus').textContent = error || (!current.enabled ? '本地整理' : busy === 'generate' ? `正在通过 ${agentName} 按需求整理进展，可以先查看其他日期。` :
       busy === 'lookup' ? '正在读取本机报告…' :
-      ai ? `${agentName} 已生成 · ` + new Date(ai.generatedAt).toLocaleString('zh-CN', { hour12: false }) :
+      ai ? agentName + (current.cached ? ' · 本机缓存 · ' : ' 已生成 · ') + new Date(ai.generatedAt).toLocaleString('zh-CN', { hour12: false }) :
       report.groups.length ? `当前为本地整理。点击 AI 总结，将通过 ${agentName} 在线归纳所选需求的进展、手记和待办。` : '');
+    if (!current.enabled || error) {
+      const link = document.createElement('a');
+      link.href = '/setup.html#ai';
+      link.textContent = current.enabled ? '检查 AI 连接' : '接入 AI 总结';
+      $('reportStatus').append(' · ',link);
+    }
   }
 
   async function requestSummary(current, mode) {
@@ -123,11 +129,12 @@ export function initReports({ $, api, esc, toast, renderAll }) {
         job = api('/api/report-summary',{method:'POST',body:JSON.stringify({...query,mode,revision})});
         if (mode !== 'lookup') inProgress.set(key,job);
       }
-      const {result,sources} = await job;
+      const {result,sources,cached} = await job;
       if (result) {
         const ids = current.report.groups.map(g=>g.tasks.map(t=>t.id));
         if (JSON.stringify(ids) !== JSON.stringify(sources)) throw Error('任务已变化，请刷新看板后重试');
         current.ai = result;
+        current.cached = !!cached;
       }
     } catch (error) {
       current.error = (mode === 'lookup' ? '无法读取缓存' : '生成失败')+' · '+error.message;

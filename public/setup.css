@@ -443,10 +443,21 @@ button:disabled {
   .grid { grid-template-columns: 1fr; gap: 12px }
   footer { flex-wrap: wrap }
 }
-.agent-result { display:flex; gap:12px; align-items:center; margin-top:10px }
-.agent-result button { flex:none; padding:6px 10px; font-size:12px }
+#joyStatus:not([hidden]), .agent-actions {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:7px;
+  margin-top:12px;
+}
+#joyStatus span { font-size:12px; padding:2px 8px; color:#50656d; background:#e9f0ef; border-radius:7px }
+#joyStatus .verified { color:#07614e; background:#d6f4e7 }
+.agent-actions button { font-size:12.5px; height:34px; padding:0 11px }
+[hidden] { display:none !important }
 .agent-hint { overflow-wrap:anywhere }
-.agent-result .agent-hint { margin:0; flex:1 }
+.agent-hint[data-state=success] { color:#087461 }
+.agent-hint[data-state=error] { color:#ab3e26 }
+#joyNotice { color:#5c727a; margin-top:6px; font-size:12px }
 #agentDetails { font-size:13px; margin-top:12px; color:#08796a }
 #agentDetails summary { cursor:pointer }
 #agentPath { margin-top:8px }

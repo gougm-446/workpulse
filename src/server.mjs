@@ -1,11 +1,12 @@
 import http from 'node:http';
 import { Worker } from 'node:worker_threads';
-import { summaryRequest } from './report-ai.mjs';
+import { installJoyCode, joyLogin } from './joycode.mjs';
+import { summaryRequest, verifyJoyCode } from './report-ai.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
-import { normalize, globalIdentity, suggestRoots, detectAvailableAgents } from './config.mjs';
+import { agentPaths, AI_AGENTS, resolveAgent, normalize, globalIdentity, suggestRoots, detectAvailableAgents } from './config.mjs';
 import { fetchActiveRepos } from './scanner.mjs';
 import {
   loadState,
@@ -229,6 +230,36 @@ function serveStatic(req, res, pathname) {
   fs.createReadStream(resolved).pipe(res);
 }
 
+let joyBusy = false;
+async function joyAction(body,login) {
+  const paths = agentPaths(body?.agentPaths);
+  const joy = AI_AGENTS.find(a=>a.id==='joycode');
+  const result = (ok,message,needsLogin=false)=>({ok,message,needsLogin,agents:detectAvailableAgents(paths)});
+  if (joyBusy) return result(false,'JoyCode 正在接入，请稍后重试');
+  joyBusy = true;
+  try {
+    let agent = resolveAgent(joy,paths);
+    if (!login && body?.install === true && !paths.joycode) {
+      await installJoyCode(body.repair === true);
+      agent = resolveAgent(joy,paths);
+    }
+    if (!agent.available) return result(false,agent.issue);
+    let state = await joyLogin(agent.command);
+    if (login) {
+      if (state!=='signed-in') state = await joyLogin(agent.command,true);
+      return state==='signed-in' ? result(true,'JoyCode 已登录。') : result(false,'未能确认登录状态，请重试',true);
+    }
+    if (state==='signed-out') return result(false,'已找到 CLI，请先登录 JoyCode。',true);
+    await verifyJoyCode(paths);
+    return result(true,'已通过 JoyCode 生成示例报告。保存设置后，即可在日、周、月报点击「AI 总结」。');
+  } catch (err) {
+    const message = err.code ? '接入失败，请检查目录权限和企业网络' : err.message;
+    return result(false,message,login || /登录状态|请先登录/.test(message));
+  } finally {
+    joyBusy = false;
+  }
+}
+
 const server = http.createServer(async (req, res) => {
   try {
     res.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
@@ -248,6 +279,14 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/setup.html' && req.method === 'GET') {
       cancelActiveScan();
       return serveStatic(req, res, pathname);
+    }
+    if (['/api/joycode/connect','/api/joycode/login'].includes(pathname) && req.method==='POST') {
+      try {
+        const result = await joyAction(await readJsonBody(req),pathname==='/api/joycode/login');
+        return sendJson(res,200,result);
+      } catch (err) {
+        return sendJson(res,400,{error:err.message});
+      }
     }
     if (pathname === '/api/agents' && req.method === 'POST') {
       const body = await readJsonBody(req);
